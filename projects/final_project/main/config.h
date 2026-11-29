@@ -9,3 +9,5 @@
 // #define I2C_HZ 100000
 // #define I2C_TIMEOUT_MS 200
 
+#define FAN_PWM_GPIO GPIO_NUM_16  // fan PWM, via inverting transistor
+

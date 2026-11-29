@@ -1,4 +1,4 @@
 idf_component_register(SRCS "main.c" 
                        PRIV_REQUIRES esp_driver_gpio esp_driver_i2c
-                       REQUIRES vl53l1x_uld
+                       REQUIRES vl53l1x_uld fan
                        INCLUDE_DIRS "")
