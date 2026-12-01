@@ -11,3 +11,6 @@
 
 #define FAN_PWM_GPIO GPIO_NUM_16  // fan PWM, via inverting transistor
 
+#define ENCODER_A_GPIO GPIO_NUM_6  // rotary encoder channel A
+#define ENCODER_B_GPIO GPIO_NUM_5  // rotary encoder channel B
+
