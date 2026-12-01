@@ -154,3 +154,35 @@ void test_encoder(void) {
         vTaskDelay(pdMS_TO_TICKS(100));
     }
 }
+
+// Fan power follows the encoder: each detent changes power by this many percent.
+// Bump it up/down to make the knob coarser or finer.
+#define FAN_PERCENT_PER_DETENT    1
+#define ENCODER_COUNTS_PER_DETENT 4   // this encoder gives 4 counts per detent
+
+// Control fan power with the encoder knob. Starts at 0; clamped to 0..100.
+void test_fan_encoder(void) {
+    encoder_handle_t enc;
+    ESP_ERROR_CHECK(encoder_init(&(encoder_config_t){ .gpio_a = ENCODER_A_GPIO,
+                                                      .gpio_b = ENCODER_B_GPIO }, &enc));
+    fan_handle_t fan;
+    ESP_ERROR_CHECK(fan_init(&(fan_config_t){ .pwm_gpio = FAN_PWM_GPIO }, &fan));
+
+    int last_power = -1;
+    while (1) {
+        int count = 0;
+        ESP_ERROR_CHECK(encoder_get_count(enc, &count));
+
+        int detents = count / ENCODER_COUNTS_PER_DETENT;
+        int power   = detents * FAN_PERCENT_PER_DETENT;
+        if (power < 0)   power = 0;
+        if (power > 100) power = 100;
+
+        if (power != last_power) {           // only update/log on change
+            fan_set_power(fan, (uint8_t)power);
+            ESP_LOGI("fan+enc", "detents %d -> fan %d%%", detents, power);
+            last_power = power;
+        }
+        vTaskDelay(pdMS_TO_TICKS(20));
+    }
+}
