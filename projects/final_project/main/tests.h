@@ -1,0 +1,10 @@
+#pragma once
+
+// Bench test routines. Each is self-contained: it initialises the peripherals
+// it needs and then loops forever. Call one from app_main().
+
+void test_distance_sensor(void);   // ToF distance -> fan power, logs mm
+void test_transistor(void);        // drive the fan transistor GPIO high (fan off)
+void test_fan(void);               // sweep fan power up and back
+void test_fan_and_distance(void);  // sweep fan power + print distance every 0.5 s
+void test_encoder(void);           // print rotary encoder count
