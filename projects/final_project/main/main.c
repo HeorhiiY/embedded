@@ -1,5 +1,6 @@
 #include "tests.h"
 
 void app_main(void) {
-    test_fan_encoder();
+    // test_fan_encoder();
+    test_distance_p_control();
 }

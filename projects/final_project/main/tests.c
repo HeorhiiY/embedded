@@ -186,3 +186,116 @@ void test_fan_encoder(void) {
         vTaskDelay(pdMS_TO_TICKS(20));
     }
 }
+
+// ---------------------------------------------------------------------------
+// P regulation: hold the ball at a fixed distance, Kp tuned live by the knob.
+// ---------------------------------------------------------------------------
+
+#define P_TARGET_MM 150  // setpoint
+
+// Which way the sensor sees the ball: more fan power lifts the ball higher.
+//   1 = sensor ABOVE the ball looking down -> the gap SHRINKS as power rises
+//   0 = sensor at the FAN looking up       -> the gap GROWS  as power rises
+// Get this wrong and the loop runs away to a rail instead of settling; flip it
+// if the fan slams to 100% (or to the floor) the moment the ball moves.
+#define P_SENSOR_ABOVE_BALL 1
+
+// The fan does nothing useful below ~85%, so the P term rides on top of a bias:
+// BASE is the open-loop guess at hover power, and the output is clamped to the
+// band where the fan actually spins. Tune BASE first with test_fan(), at Kp = 0.
+#define P_BASE_PERCENT 90
+#define P_MIN_PERCENT  80
+#define P_MAX_PERCENT  100
+
+// Knob -> Kp, in percent of fan power per mm of error. One detent = one step,
+// so at 0.01 a 50 mm error asks for 0.5% more fan per detent turned in.
+// Starts at 0 (open loop, fan held at BASE): turn the knob up until it holds.
+#define P_KP_PER_DETENT 0.01f
+#define P_KP_MAX        1.0f
+
+// Bring up the I2C bus and the VL53L1X, ranging continuously at ~30 Hz.
+static void tof_start_ranging(void) {
+    i2c_master_bus_config_t bus_cfg = {
+        .i2c_port = I2C_NUM_0, .sda_io_num = I2C_SDA_GPIO, .scl_io_num = I2C_SCL_GPIO,
+        .clk_source = I2C_CLK_SRC_DEFAULT, .glitch_ignore_cnt = 7,
+        .flags.enable_internal_pullup = true,
+    };
+    i2c_master_bus_handle_t bus;
+    ESP_ERROR_CHECK(i2c_new_master_bus(&bus_cfg, &bus));
+
+    i2c_device_config_t dev_cfg = {
+        .dev_addr_length = I2C_ADDR_BIT_LEN_7, .device_address = 0x29, .scl_speed_hz = 400000,
+    };
+    i2c_master_dev_handle_t tof;
+    ESP_ERROR_CHECK(i2c_master_bus_add_device(bus, &dev_cfg, &tof));
+    vl53l1_platform_init(tof);
+
+    uint8_t booted = 0;
+    while (!booted) { VL53L1X_BootState(DEV, &booted); vTaskDelay(pdMS_TO_TICKS(2)); }
+    VL53L1X_SensorInit(DEV);
+    VL53L1X_SetDistanceMode(DEV, 1);          // 1 = short, 2 = long
+    VL53L1X_SetTimingBudgetInMs(DEV, 33);
+    VL53L1X_SetInterMeasurementInMs(DEV, 33);
+    VL53L1X_StartRanging(DEV);
+}
+
+// Proportional control of ball height. The loop runs at the sensor's own rate
+// (~30 Hz, one iteration per measurement), and the encoder sets Kp while it runs
+// so the gain can be dialled in on the bench without reflashing.
+//
+// Pure P leaves a steady-state offset: the ball parks wherever BASE + Kp*err
+// happens to balance gravity, not at the target, and raising Kp shrinks that
+// offset until the loop starts oscillating. That is expected -- killing the
+// offset needs an I term.
+void test_distance_p_control(void) {
+    encoder_handle_t enc;
+    ESP_ERROR_CHECK(encoder_init(&(encoder_config_t){ .gpio_a = ENCODER_A_GPIO,
+                                                      .gpio_b = ENCODER_B_GPIO }, &enc));
+    fan_handle_t fan;
+    ESP_ERROR_CHECK(fan_init(&(fan_config_t){ .pwm_gpio = FAN_PWM_GPIO }, &fan));
+
+    tof_start_ranging();
+
+    uint8_t power = P_BASE_PERCENT;   // held across bad readings
+    int     ticks = 0;
+    ESP_ERROR_CHECK(fan_set_power(fan, power));
+
+    while (1) {
+        uint8_t ready = 0, status = 0;
+        uint16_t mm = 0;
+        while (!ready) { VL53L1X_CheckForDataReady(DEV, &ready); vTaskDelay(1); }
+        VL53L1X_GetRangeStatus(DEV, &status);
+        VL53L1X_GetDistance(DEV, &mm);
+        VL53L1X_ClearInterrupt(DEV);
+
+        int   count   = 0;
+        ESP_ERROR_CHECK(encoder_get_count(enc, &count));
+        int   detents = count / ENCODER_COUNTS_PER_DETENT;
+        float kp      = detents * P_KP_PER_DETENT;
+        if (kp < 0.0f)      kp = 0.0f;          // knob below zero = open loop
+        if (kp > P_KP_MAX)  kp = P_KP_MAX;
+
+        if (status != 0) {
+            // Out of range / too much ambient light / no target: don't steer on a
+            // bogus number, just hold the last output and say so.
+            ESP_LOGW("p-ctl", "range status %u, holding fan %u%%", status, power);
+            continue;
+        }
+
+        // Positive error => ball is below target => needs more fan.
+        float err = P_SENSOR_ABOVE_BALL ? (float)mm - P_TARGET_MM : P_TARGET_MM - (float)mm;
+        float out = P_BASE_PERCENT + kp * err;
+        if (out < P_MIN_PERCENT) out = P_MIN_PERCENT;
+        if (out > P_MAX_PERCENT) out = P_MAX_PERCENT;
+
+        power = (uint8_t)(out + 0.5f);
+        ESP_ERROR_CHECK(fan_set_power(fan, power));
+
+        if (++ticks % 5 == 0) {      // ~6 lines/s instead of 30
+            // Kp printed as integer parts: picolibc's printf may drop %f.
+            int kp_milli = (int)(kp * 1000.0f + 0.5f);
+            ESP_LOGI("p-ctl", "%u mm | err %+d | Kp %d.%03d (%d det) -> fan %u%%", mm, (int)err,
+                     kp_milli / 1000, kp_milli % 1000, detents, power);
+        }
+    }
+}
