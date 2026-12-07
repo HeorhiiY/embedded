@@ -313,8 +313,9 @@ rig config (`ball_pid_config()`: setpoint 150 mm, `P_BASE_DUTY` 1556,
   moves), Ki = Kd = 0.
 - `test_distance_pi_control()`: fixed gains from `BALL_KU`, `BALL_TU_S` and
   `PI_RULE` (default `PID_ZN_PI`: Kp 0.36, Ki 0.0864); the knob is not used.
-- `test_distance_pid_control()`: fixed ZN PID gains (Kp 0.48, Ki 0.192,
-  Kd 0.30), and the **knob sets `d_filter_tau`**, the low-pass on the D term:
+- `test_distance_pid_control(rule)`: fixed gains from `BALL_KU`, `BALL_TU_S`
+  and the tuning rule passed in; `app_main()` passes `PID_ZN_PID` (Kp 0.48,
+  Ki 0.192, Kd 0.30), `PID_TL_PID` is the calmer alternative. The the **knob sets `d_filter_tau`**, the low-pass on the D term:
   0.01 s per detent, 0..0.5 s, starting at 0 (no filter); each change is logged
   as `D filter tau ...`. Rule of thumb Td / 10 ~ 0.06 s; turn it up until the
   `d` column stops jumping from sample to sample, but not much further, since
@@ -323,7 +324,7 @@ rig config (`ball_pid_config()`: setpoint 150 mm, `P_BASE_DUTY` 1556,
 Telemetry has the three terms as the last columns `p`, `i`, `d` (ticks, 0 in
 tests without a PID), so `u = P_BASE_DUTY + p + i + d`.
 
-`app_main()` runs `test_distance_pid_control()`.
+`app_main()` runs `test_distance_pid_control(PID_ZN_PID)`.
 
 --------------------------------------------------------------------------------
 ## Telemetry logging

@@ -459,8 +459,9 @@ void test_distance_pi_control(void) {
     ball_loop(&pid, fan, "pi-ctl", NULL, NULL);
 }
 
-// PID test: ZN PID gains, Kp = 0.6 Ku = 0.48 ticks/mm, Ti = Tu / 2 = 2.5 s,
-// Td = Tu / 8 = 0.625 s, so Ki = 0.192 ticks/(mm*s) and Kd = 0.30 ticks*s/mm.
+// PID test: gains from BALL_KU / BALL_TU_S with the rule passed in. With
+// PID_ZN_PID: Kp = 0.6 Ku = 0.48 ticks/mm, Ti = Tu / 2 = 2.5 s, Td = Tu / 8 =
+// 0.625 s, so Ki = 0.192 ticks/(mm*s) and Kd = 0.30 ticks*s/mm.
 //
 // Knob -> d_filter_tau, the low-pass on the D term, in s. Starts at 0 (no
 // filter): turn it up until the d column stops jumping from sample to sample.
@@ -480,9 +481,11 @@ static void pid_knob_to_tau(pid_ctrl_t *pid, void *arg) {
     ESP_LOGI("pid-ctl", "D filter tau %.2f s (%d det)", tau, detents);
 }
 
-// Full PID control of ball height: fixed ZN PID gains, the knob sets the D
-// filter while it runs. Otherwise the same loop as the P and PI tests.
-void test_distance_pid_control(void) {
+// Full PID control of ball height: fixed gains from the given tuning rule
+// (PID_ZN_PID, PID_TL_PID, ...), the knob sets the D filter while it runs.
+// Otherwise the same loop as the P and PI tests. With a rule that has no D term
+// (PID_ZN_PI, PID_TL_PI, PID_ZN_P) the knob does nothing useful.
+void test_distance_pid_control(pid_rule_t rule) {
     knob_t knob;
     knob_init(&knob);
     fan_handle_t fan;
@@ -490,7 +493,7 @@ void test_distance_pid_control(void) {
 
     tof_start_ranging();
 
-    pid_gains_t g = pid_gains_from_ku_tu(BALL_KU, BALL_TU_S, PID_ZN_PID);
+    pid_gains_t g = pid_gains_from_ku_tu(BALL_KU, BALL_TU_S, rule);
     pid_config_t cfg = ball_pid_config(g);   // d_filter_tau = 0 until the knob moves
     pid_ctrl_t   pid;
     pid_init(&pid, &cfg);
