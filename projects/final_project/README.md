@@ -145,7 +145,11 @@ D,12345,150,142,-35.2,75.76,76,-1          <- every sample (~30 Hz)
 ```
 
 `tools/serial_logger.py` writes each run to `runs/run_YYYYmmdd_HHMMSS.csv`
-and prints every other line (ESP_LOG messages) to the terminal.
+and prints every other line (ESP_LOG messages) to the terminal. A live
+matplotlib window shows distance, its average over the last `--avg` seconds
+(default 5, 0 = off) and setpoint vs time (last `--window` seconds,
+default 30), and when a run ends the whole run is saved as `run_*.png` next to
+the CSV. `--no-plot` turns both off.
 
 ```
 pip install -r tools/requirements.txt
@@ -158,4 +162,5 @@ python tools/serial_logger.py --port /dev/ttyACM0 # --out runs/         # --baud
   begin a new CSV. `D` lines that arrive before any header are skipped.
 - Don't run `idf.py monitor` at the same time: only one program can hold the port.
 - Stop the logger (Ctrl+C) before `idf.py flash`, then start it again afterwards.
+- Closing the plot window stops the logger, like Ctrl+C.
 - `rpm` is `-1` until a tach input is wired up.
