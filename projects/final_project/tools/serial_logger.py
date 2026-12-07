@@ -6,8 +6,9 @@ Protocol (see main/telemetry.h):
     D,<val>,<val>,...   sample  -> one CSV row (flushed immediately)
     anything else       -> printed to the terminal as-is (ESP_LOGx output etc.)
 
-While logging, a live matplotlib window shows distance, its trailing average
-over the last --avg seconds, and setpoint vs time (last --window seconds). When a run ends (new header, Ctrl+C or the window is
+While logging, a live matplotlib window shows distance, its trailing averages
+over the last --avg seconds (5 s and 20 s by default) and setpoint vs time, with fan power in a second
+panel underneath (last --window seconds). When a run ends (new header, Ctrl+C or the window is
 closed) the whole run is saved as a PNG next to its CSV. --no-plot disables both.
 
 The port is opened with DTR/RTS deasserted so the ESP32 is NOT reset on connect.
@@ -59,26 +60,51 @@ def read_lines(ser, buf):
     return [l.decode("utf-8", errors="replace").rstrip("\r") for l in lines]
 
 
-class LivePlot:
-    """Distance, its trailing average and setpoint vs time for the current run."""
+class TrailingMean:
+    """Mean of the samples in the last span_s seconds, updated one sample at a time.
 
-    def __init__(self, window_s, avg_s):
+    Shares the run's t/x lists; fewer samples are averaged at the start of a run.
+    """
+
+    def __init__(self, span_s, t, x):
+        self.span_s, self.t, self.x = span_s, t, x
+        self.lo = 0  # first sample inside the span
+        self.sum = 0.0  # sum of x[lo:]
+        self.values = []
+
+    def update(self):
+        """Call after appending a sample to t and x."""
+        self.sum += self.x[-1]
+        while self.t[self.lo] < self.t[-1] - self.span_s:
+            self.sum -= self.x[self.lo]
+            self.lo += 1
+        self.values.append(self.sum / (len(self.t) - self.lo))
+
+
+class LivePlot:
+    """Two panels sharing the time axis for the current run:
+    top: distance, its trailing averages and setpoint; bottom: fan power."""
+
+    def __init__(self, window_s, avg_spans):
         import matplotlib.pyplot as plt  # only needed when plotting
 
         self.plt = plt
         self.window_s = window_s
-        self.avg_s = avg_s
+        self.avg_spans = [a for a in avg_spans if a > 0]
         plt.ion()
-        self.fig, self.ax = plt.subplots(figsize=(10, 5))
+        self.fig, (self.ax, self.ax_pwm) = plt.subplots(
+            2, 1, sharex=True, figsize=(10, 7), gridspec_kw={"height_ratios": [2, 1]})
         (self.dist_line,) = self.ax.plot([], [], lw=1.2, label="distance")
         (self.sp_line,) = self.ax.plot([], [], "--", lw=1.0, label="setpoint")
-        (self.avg_line,) = self.ax.plot([], [], lw=2.0, label=f"avg last {avg_s:g} s",
-                                        visible=avg_s > 0)
-        self.ax.set_xlabel("time [s]")
+        self.avg_lines = [self.ax.plot([], [], lw=2.0, label=f"avg last {a:g} s")[0]
+                          for a in self.avg_spans]
         self.ax.set_ylabel("distance [mm]")
         self.ax.grid(True, alpha=0.3)
-        self.ax.legend(handles=[self.dist_line, self.sp_line] + ([self.avg_line] if avg_s > 0 else []),
-                       loc="upper right")
+        self.ax.legend(loc="upper right")
+        (self.pwm_line,) = self.ax_pwm.plot([], [], lw=1.2, color="tab:purple", label="fan power")
+        self.ax_pwm.set_xlabel("time [s]")
+        self.ax_pwm.set_ylabel("fan power [%]")
+        self.ax_pwm.grid(True, alpha=0.3)
         self.reset("waiting for header (press EN/RESET)")
         self.fig.tight_layout()
         plt.show(block=False)
@@ -86,10 +112,9 @@ class LivePlot:
         self.last_draw = 0.0
 
     def reset(self, title):
-        self.t, self.dist, self.sp, self.avg = [], [], [], []
+        self.t, self.dist, self.sp, self.pwm = [], [], [], []
         self.t0 = None
-        self.avg_lo = 0  # first sample inside the averaging window
-        self.avg_sum = 0.0  # sum of dist[avg_lo:]
+        self.avgs = [TrailingMean(a, self.t, self.dist) for a in self.avg_spans]
         self.ax.set_title(title)
         self.dirty = True
 
@@ -99,6 +124,7 @@ class LivePlot:
             t_ms = float(row["t_ms"])
             dist = float(row["dist_mm"])
             sp = float(row["setpoint"])
+            pwm = float(row["pwm"])
         except (KeyError, ValueError):
             return
         if self.t0 is None:
@@ -106,35 +132,36 @@ class LivePlot:
         self.t.append((t_ms - self.t0) / 1000.0)
         self.dist.append(dist)
         self.sp.append(sp)
-        # Trailing mean over the last avg_s seconds (fewer samples at the start of a run).
-        self.avg_sum += dist
-        while self.t[self.avg_lo] < self.t[-1] - self.avg_s:
-            self.avg_sum -= self.dist[self.avg_lo]
-            self.avg_lo += 1
-        self.avg.append(self.avg_sum / (len(self.t) - self.avg_lo))
+        self.pwm.append(pwm)
+        for avg in self.avgs:
+            avg.update()
         self.dirty = True
 
     def is_open(self):
         return self.plt.fignum_exists(self.fig.number)
 
     def _redraw(self, full=False):
-        t, dist, sp, avg = self.t, self.dist, self.sp, self.avg
+        t = self.t
+        lo = 0
         if t and not full and self.window_s > 0:
             # Only the last window_s seconds: find the first sample inside it.
             lo = len(t) - 1
             while lo > 0 and t[lo - 1] >= t[-1] - self.window_s:
                 lo -= 1
-            t, dist, sp, avg = t[lo:], dist[lo:], sp[lo:], avg[lo:]
+        t, dist, sp, pwm = t[lo:], self.dist[lo:], self.sp[lo:], self.pwm[lo:]
         self.dist_line.set_data(t, dist)
         self.sp_line.set_data(t, sp)
-        self.avg_line.set_data(t, avg)
+        for line, avg in zip(self.avg_lines, self.avgs):
+            line.set_data(t, avg.values[lo:])
+        self.pwm_line.set_data(t, pwm)
         if t:
             right = max(t[-1], self.window_s if not full else t[-1])
             left = t[0] if full or self.window_s <= 0 else right - self.window_s
             self.ax.set_xlim(left, right if right > left else left + 1)
             lo_y, hi_y = min(min(dist), min(sp)), max(max(dist), max(sp))
             pad = max(5.0, 0.1 * (hi_y - lo_y))
-            self.ax.set_ylim(lo_y - pad, hi_y + pad)
+            self.ax.set_ylim(lo_y - pad, hi_y + pad)  # x is shared with the power panel
+            self.ax_pwm.set_ylim(max(0.0, min(pwm) - 3), min(100.0, max(pwm) + 3) + 1e-3)
 
     def tick(self):
         """Redraw if there is new data, at most every PLOT_PERIOD_S. Cheap to call often."""
@@ -226,8 +253,9 @@ def main():
     ap.add_argument("--no-plot", action="store_true", help="no live plot and no PNG")
     ap.add_argument("--window", type=float, default=30.0,
                     help="seconds shown in the live plot (default 30, 0 = whole run)")
-    ap.add_argument("--avg", type=float, default=5.0,
-                    help="trailing average of distance over this many seconds (default 5, 0 = off)")
+    ap.add_argument("--avg", type=float, nargs="*", default=[5.0, 20.0], metavar="S",
+                    help="trailing averages of distance, one line per span in seconds "
+                         "(default: 5 20; --avg with no value = none)")
     args = ap.parse_args()
 
     try:

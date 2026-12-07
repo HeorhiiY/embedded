@@ -146,8 +146,8 @@ D,12345,150,142,-35.2,75.76,76,-1          <- every sample (~30 Hz)
 
 `tools/serial_logger.py` writes each run to `runs/run_YYYYmmdd_HHMMSS.csv`
 and prints every other line (ESP_LOG messages) to the terminal. A live
-matplotlib window shows distance, its average over the last `--avg` seconds
-(default 5, 0 = off) and setpoint vs time (last `--window` seconds,
+matplotlib window shows distance, its averages over the last `--avg` seconds
+(default `--avg 5 20`, `--avg` alone = none) and setpoint vs time, with fan power in a panel below (last `--window` seconds,
 default 30), and when a run ends the whole run is saved as `run_*.png` next to
 the CSV. `--no-plot` turns both off.
 
