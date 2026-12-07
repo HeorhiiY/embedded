@@ -5,8 +5,8 @@
 // Machine-readable telemetry on the console UART (UART0), one CSV-ish line per
 // control-loop sample:
 //
-//   H,t_ms,setpoint,dist_mm,vel,u,pwm,rpm,i     <- once, from telemetry_init()
-//   D,<t_ms>,<setpoint>,...,<rpm>,<i>           <- every telemetry_publish()
+//   H,t_ms,setpoint,dist_mm,vel,u,pwm,rpm,p,i,d <- once, from telemetry_init()
+//   D,<t_ms>,<setpoint>,...,<rpm>,<p>,<i>,<d>   <- every telemetry_publish()
 //
 // tools/serial_logger.py turns these into runs/run_*.csv. Data goes ONLY through
 // these lines; ESP_LOGx stays for human-readable messages.
@@ -19,7 +19,9 @@ typedef struct {
   float u;            // controller output before clamping, raw duty ticks (of FAN_DUTY_MAX)
   uint16_t pwm;       // fan duty actually applied, raw ticks (0..FAN_DUTY_MAX)
   int32_t rpm;        // fan speed; -1 = not measured (no tach yet)
-  float i;            // integral term of u, raw duty ticks; 0 for loops without one
+  float p;            // P, I and D terms of u, raw duty ticks (u = bias + p + i + d);
+  float i;            //   0 for loops without a PID
+  float d;
 } telem_t;
 
 // Print the header line once. Call before the first telemetry_publish().

@@ -261,31 +261,63 @@ Caveats:
 - The numbers depend on the rig (fan, tube, ball, `P_BASE_DUTY`), so they have
   to be re-measured on a different setup.
 
-### Implementation: `test_distance_pi_control()`
+### Implementation: `components/pid` + `test_distance_pi_control()`
 
-Same rig, setpoint (150 mm), bias and clamps as the P test (`P_BASE_DUTY` 1556,
-`P_MIN_DUTY`..`P_MAX_DUTY` = 1249..1864 ticks). The gains are fixed: `PI_KU` and
-`PI_TU_S` in `main/tests.c`, with Kp and Ki derived from them at compile time
-(the knob is not used).
+The controller lives in its own component, `components/pid` (`pid.h` / `pid.c`):
+plain C with no ESP-IDF dependencies. The tests only set it up and feed it
+samples. The caller owns the state struct, and a pointer to it is the handle:
+
+```c
+pid_ctrl_t pid;
+pid_init(&pid, &(pid_config_t){
+    .gains   = pid_gains_from_ku_tu(0.8f, 5.0f, PID_ZN_PI),  // or PID_ZN_PID, PID_TL_PI, ...
+    .out_min = 1249, .out_max = 1864, .bias = 1556,
+    .reverse = true,      // err = measurement - setpoint (sensor above the ball)
+    .dt_max  = 0.1f,
+});
+...
+float duty = pid_update(&pid, setpoint_mm, dist_mm, dt_s);
+const pid_terms_t *t = pid_last(&pid);   // err, p, i, d, u, out, rate: for telemetry
+```
 
 ```
-u = P_BASE_DUTY + Kp*err + integ          integ += Ki*err*dt
+u   = bias + Kp*err + I + D        I += Ki*err*dt        D = -Kd * d(meas)/dt
+out = clamp(u, out_min, out_max)
 ```
 
-- **dt** is measured between consecutive good samples (~33 ms) and capped at
-  0.1 s, so the first sample after a run of bad readings can't add a big step
-  to the integral. Bad readings (range status != 0) skip the whole update and
+- **Changing parameters:** gains via `pid_set_gains()` (also while running),
+  clamps via `pid_set_limits()`, bias via `pid_set_bias()`. Gains from a
+  measured Ku and Tu: `pid_gains_from_ku_tu(ku, tu, rule)`, with the ZN and
+  Tyreus-Luyben rules from the tables above.
+- **dt** is passed in by the caller (the component keeps no time itself). For
+  the I term it is capped at `dt_max`, so the first sample after a run of bad
+  readings can't add a big step to the integral. `dt = 0` (first sample) only
+  computes P. Bad readings (range status != 0) skip the update in the test and
   hold the last duty.
 - **Anti-windup** (conditional integration): while the output sits on a clamp
   and the error would push it further into that clamp, the integral is frozen.
-  The integral is also limited to +-(`P_MAX_DUTY` - `P_MIN_DUTY`).
-- **Integral stored as Ki * sum(err * dt)**, in ticks, so changing Ki later only
-  changes how fast it grows from then on, not the output right away.
-- **Telemetry** gets a new last column `i`: the integral term in ticks (0 in the
-  other tests), so the integrator can be watched next to `u` and `pwm`. The P
-  part is `u - P_BASE_DUTY - i`.
+  The integral is also limited to +-(`out_max` - `out_min`).
+- **Integral stored as Ki * sum(err * dt)**, so changing Ki only changes how
+  fast it grows from then on, not the output right away (bumpless).
+- **D on the measurement**, not the error, so a setpoint change gives no kick,
+  with an optional first-order low-pass (`d_filter_tau`, s) against sensor
+  noise. Unused so far (Kd = 0).
+- **Not thread-safe:** one task owns a controller.
 
-`app_main()` now runs `test_distance_pi_control()`.
+In `main/tests.c` both control tests share one loop (`ball_loop()`) and one
+rig config (`ball_pid_config()`: setpoint 150 mm, `P_BASE_DUTY` 1556,
+`P_MIN_DUTY`..`P_MAX_DUTY` = 1249..1864 ticks, sensor above the ball):
+
+- `test_distance_p_control()`: Kp from the knob (`pid_set_gains()` whenever it
+  moves), Ki = Kd = 0.
+- `test_distance_pi_control()`: fixed gains from `PI_KU`, `PI_TU_S` and
+  `PI_RULE` (default `PID_ZN_PI`: Kp 0.36, Ki 0.0864); the knob is not used.
+  Setting `PI_RULE` to `PID_ZN_PID` gives the full PID row.
+
+Telemetry has the three terms as the last columns `p`, `i`, `d` (ticks, 0 in
+tests without a PID), so `u = P_BASE_DUTY + p + i + d`.
+
+`app_main()` runs `test_distance_pi_control()`.
 
 --------------------------------------------------------------------------------
 ## Telemetry logging
@@ -294,8 +326,8 @@ The control loops print one machine-readable line per sample on UART0
 (`main/telemetry.c`):
 
 ```
-H,t_ms,setpoint,dist_mm,vel,u,pwm,rpm,i          <- once at start
-D,12345,150,142,-35.2,1551.20,1551,-1,3.40       <- every sample (~30 Hz)
+H,t_ms,setpoint,dist_mm,vel,u,pwm,rpm,p,i,d                 <- once at start
+D,12345,150,142,-35.2,1546.36,1546,-1,-2.88,-6.76,0.00      <- every sample (~30 Hz)
 ```
 
 `tools/serial_logger.py` writes each run to `runs/run_YYYYmmdd_HHMMSS.csv`
