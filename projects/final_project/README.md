@@ -286,7 +286,8 @@ out = clamp(u, out_min, out_max)
 ```
 
 - **Changing parameters:** gains via `pid_set_gains()` (also while running),
-  clamps via `pid_set_limits()`, bias via `pid_set_bias()`. Gains from a
+  clamps via `pid_set_limits()`, bias via `pid_set_bias()`, D filter via
+  `pid_set_d_filter_tau()`. Gains from a
   measured Ku and Tu: `pid_gains_from_ku_tu(ku, tu, rule)`, with the ZN and
   Tyreus-Luyben rules from the tables above.
 - **dt** is passed in by the caller (the component keeps no time itself). For
@@ -301,7 +302,7 @@ out = clamp(u, out_min, out_max)
   fast it grows from then on, not the output right away (bumpless).
 - **D on the measurement**, not the error, so a setpoint change gives no kick,
   with an optional first-order low-pass (`d_filter_tau`, s) against sensor
-  noise. Unused so far (Kd = 0).
+  noise, also settable while running (`pid_set_d_filter_tau()`).
 - **Not thread-safe:** one task owns a controller.
 
 In `main/tests.c` both control tests share one loop (`ball_loop()`) and one
@@ -310,14 +311,19 @@ rig config (`ball_pid_config()`: setpoint 150 mm, `P_BASE_DUTY` 1556,
 
 - `test_distance_p_control()`: Kp from the knob (`pid_set_gains()` whenever it
   moves), Ki = Kd = 0.
-- `test_distance_pi_control()`: fixed gains from `PI_KU`, `PI_TU_S` and
+- `test_distance_pi_control()`: fixed gains from `BALL_KU`, `BALL_TU_S` and
   `PI_RULE` (default `PID_ZN_PI`: Kp 0.36, Ki 0.0864); the knob is not used.
-  Setting `PI_RULE` to `PID_ZN_PID` gives the full PID row.
+- `test_distance_pid_control()`: fixed ZN PID gains (Kp 0.48, Ki 0.192,
+  Kd 0.30), and the **knob sets `d_filter_tau`**, the low-pass on the D term:
+  0.01 s per detent, 0..0.5 s, starting at 0 (no filter); each change is logged
+  as `D filter tau ...`. Rule of thumb Td / 10 ~ 0.06 s; turn it up until the
+  `d` column stops jumping from sample to sample, but not much further, since
+  the filter delays D and costs its damping.
 
 Telemetry has the three terms as the last columns `p`, `i`, `d` (ticks, 0 in
 tests without a PID), so `u = P_BASE_DUTY + p + i + d`.
 
-`app_main()` runs `test_distance_pi_control()`.
+`app_main()` runs `test_distance_pid_control()`.
 
 --------------------------------------------------------------------------------
 ## Telemetry logging

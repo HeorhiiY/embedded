@@ -101,6 +101,11 @@ void pid_set_bias(pid_ctrl_t *pid, float bias)
     pid->cfg.bias = bias;
 }
 
+void pid_set_d_filter_tau(pid_ctrl_t *pid, float tau)
+{
+    pid->cfg.d_filter_tau = tau > 0.0f ? tau : 0.0f;
+}
+
 pid_gains_t pid_get_gains(const pid_ctrl_t *pid)
 {
     return pid->cfg.gains;

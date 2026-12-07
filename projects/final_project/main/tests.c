@@ -366,25 +366,39 @@ static void ball_loop(pid_ctrl_t *pid, fan_handle_t fan, const char *tag,
     }
 }
 
-// Knob -> Kp for the P test; logs only when the knob actually moves.
+// Knob state for the on_sample callbacks: the encoder and the last detent count
+// seen, so a callback only acts (and logs) when the knob actually moves.
 typedef struct {
     encoder_handle_t enc;
     int              last_detents;
-} p_knob_t;
+} knob_t;
 
-static void p_knob_to_kp(pid_ctrl_t *pid, void *arg) {
-    p_knob_t *k = arg;
+// Knob position in detents; false if it hasn't moved since the last call.
+static bool knob_moved(knob_t *k, int *detents) {
     int count = 0;
     ESP_ERROR_CHECK(encoder_get_count(k->enc, &count));
-    int detents = count / ENCODER_COUNTS_PER_DETENT;
-    if (detents == k->last_detents) return;
+    *detents = count / ENCODER_COUNTS_PER_DETENT;
+    if (*detents == k->last_detents) return false;
+    k->last_detents = *detents;
+    return true;
+}
+
+static void knob_init(knob_t *k) {
+    k->last_detents = INT32_MIN;   // forces one log line on the first sample
+    ESP_ERROR_CHECK(encoder_init(&(encoder_config_t){ .gpio_a = ENCODER_A_GPIO,
+                                                      .gpio_b = ENCODER_B_GPIO }, &k->enc));
+}
+
+// Knob -> Kp for the P test.
+static void p_knob_to_kp(pid_ctrl_t *pid, void *arg) {
+    int detents;
+    if (!knob_moved(arg, &detents)) return;
 
     float kp = detents * P_KP_PER_DETENT;
     if (kp < 0.0f)     kp = 0.0f;          // knob below zero = open loop
     if (kp > P_KP_MAX) kp = P_KP_MAX;
     pid_set_gains(pid, (pid_gains_t){ .kp = kp });
     ESP_LOGI("p-ctl", "Kp %.2f ticks/mm (%d det)", kp, detents);
-    k->last_detents = detents;
 }
 
 // Proportional control of ball height. The loop runs at the sensor's own rate
@@ -396,9 +410,8 @@ static void p_knob_to_kp(pid_ctrl_t *pid, void *arg) {
 // offset until the loop starts oscillating. That is expected -- killing the
 // offset needs an I term.
 void test_distance_p_control(void) {
-    p_knob_t knob = { .last_detents = INT32_MIN };  // forces one Kp log line at start
-    ESP_ERROR_CHECK(encoder_init(&(encoder_config_t){ .gpio_a = ENCODER_A_GPIO,
-                                                      .gpio_b = ENCODER_B_GPIO }, &knob.enc));
+    knob_t knob;
+    knob_init(&knob);
     fan_handle_t fan;
     ESP_ERROR_CHECK(fan_init(&(fan_config_t){ .pwm_gpio = FAN_PWM_GPIO }, &fan));
 
@@ -412,17 +425,18 @@ void test_distance_p_control(void) {
 }
 
 // ---------------------------------------------------------------------------
-// PI regulation: same rig and setpoint as the P test, gains from Ziegler-Nichols.
+// PI and PID regulation: same rig and setpoint as the P test, gains from
+// Ziegler-Nichols.
 // ---------------------------------------------------------------------------
 
-// Ziegler-Nichols (closed loop) from the Kp = 0.8 P run: ultimate gain
-// Ku = 0.8 ticks/mm, oscillation period Tu = 5 s (see README).
-//   Kp = 0.45 * Ku      = 0.36   ticks/mm
-//   Ti = Tu / 1.2       = 4.17   s
-//   Ki = Kp / Ti        = 0.0864 ticks/(mm*s)
-// To try another rule, change PI_RULE (PID_ZN_PID, PID_TL_PI, PID_TL_PID, ...).
-#define PI_KU   0.8f
-#define PI_TU_S 5.0f
+// Measured on this rig with the P test (see README): ultimate gain Ku and the
+// period Tu of the steady oscillation at that gain.
+#define BALL_KU   0.8f  // ticks/mm
+#define BALL_TU_S 5.0f  // s
+
+// PI test: Kp = 0.45 Ku = 0.36 ticks/mm, Ti = Tu / 1.2 = 4.17 s,
+// Ki = Kp / Ti = 0.0864 ticks/(mm*s). To try another rule, change PI_RULE
+// (PID_ZN_PID, PID_TL_PI, PID_TL_PID, ...).
 #define PI_RULE PID_ZN_PI
 
 // PI control of ball height with fixed gains (no knob); otherwise the same loop
@@ -435,12 +449,53 @@ void test_distance_pi_control(void) {
 
     tof_start_ranging();
 
-    pid_gains_t g = pid_gains_from_ku_tu(PI_KU, PI_TU_S, PI_RULE);
+    pid_gains_t g = pid_gains_from_ku_tu(BALL_KU, BALL_TU_S, PI_RULE);
     pid_config_t cfg = ball_pid_config(g);
     pid_ctrl_t   pid;
     pid_init(&pid, &cfg);
 
     ESP_LOGI("pi-ctl", "Kp %.3f, Ki %.4f, Kd %.3f (from Ku %.2f, Tu %.1f s)",
-             g.kp, g.ki, g.kd, PI_KU, PI_TU_S);
+             g.kp, g.ki, g.kd, BALL_KU, BALL_TU_S);
     ball_loop(&pid, fan, "pi-ctl", NULL, NULL);
+}
+
+// PID test: ZN PID gains, Kp = 0.6 Ku = 0.48 ticks/mm, Ti = Tu / 2 = 2.5 s,
+// Td = Tu / 8 = 0.625 s, so Ki = 0.192 ticks/(mm*s) and Kd = 0.30 ticks*s/mm.
+//
+// Knob -> d_filter_tau, the low-pass on the D term, in s. Starts at 0 (no
+// filter): turn it up until the d column stops jumping from sample to sample.
+// Rule of thumb Td / 10 ~ 0.06 s (2 samples at 30 Hz); too much delays D and
+// costs its damping.
+#define PID_TAU_PER_DETENT 0.01f  // s per detent
+#define PID_TAU_MAX        0.5f   // s
+
+static void pid_knob_to_tau(pid_ctrl_t *pid, void *arg) {
+    int detents;
+    if (!knob_moved(arg, &detents)) return;
+
+    float tau = detents * PID_TAU_PER_DETENT;
+    if (tau < 0.0f)        tau = 0.0f;     // knob below zero = no filter
+    if (tau > PID_TAU_MAX) tau = PID_TAU_MAX;
+    pid_set_d_filter_tau(pid, tau);
+    ESP_LOGI("pid-ctl", "D filter tau %.2f s (%d det)", tau, detents);
+}
+
+// Full PID control of ball height: fixed ZN PID gains, the knob sets the D
+// filter while it runs. Otherwise the same loop as the P and PI tests.
+void test_distance_pid_control(void) {
+    knob_t knob;
+    knob_init(&knob);
+    fan_handle_t fan;
+    ESP_ERROR_CHECK(fan_init(&(fan_config_t){ .pwm_gpio = FAN_PWM_GPIO }, &fan));
+
+    tof_start_ranging();
+
+    pid_gains_t g = pid_gains_from_ku_tu(BALL_KU, BALL_TU_S, PID_ZN_PID);
+    pid_config_t cfg = ball_pid_config(g);   // d_filter_tau = 0 until the knob moves
+    pid_ctrl_t   pid;
+    pid_init(&pid, &cfg);
+
+    ESP_LOGI("pid-ctl", "Kp %.3f, Ki %.4f, Kd %.3f (from Ku %.2f, Tu %.1f s)",
+             g.kp, g.ki, g.kd, BALL_KU, BALL_TU_S);
+    ball_loop(&pid, fan, "pid-ctl", pid_knob_to_tau, &knob);
 }

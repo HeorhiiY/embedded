@@ -120,6 +120,12 @@ void pid_set_limits(pid_ctrl_t *pid, float out_min, float out_max);
 /** Change the feed-forward bias. */
 void pid_set_bias(pid_ctrl_t *pid, float bias);
 
+/**
+ * Change the time constant of the D-term low-pass, s; 0 = no filter. The
+ * filter state is kept, so the D term doesn't jump when tau changes.
+ */
+void pid_set_d_filter_tau(pid_ctrl_t *pid, float tau);
+
 /** Current gains. */
 pid_gains_t pid_get_gains(const pid_ctrl_t *pid);
 
