@@ -8,5 +8,5 @@ void test_transistor(void);        // drive the fan transistor GPIO high (fan of
 void test_fan(void);               // sweep fan power up and back
 void test_fan_and_distance(void);  // sweep fan power + print distance every 0.5 s
 void test_encoder(void);           // print rotary encoder count
-void test_fan_encoder(void);       // fan power follows the encoder knob
+void test_fan_encoder(void);       // fan duty follows the encoder knob, + ToF telemetry
 void test_distance_p_control(void);  // P control of ball height, Kp from the encoder

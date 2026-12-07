@@ -30,6 +30,8 @@ static uint32_t distance_to_duty(uint16_t mm) {
 
 #define TRANSISTOR_GPIO GPIO_NUM_16
 
+static void tof_start_ranging(void);  // defined with the P-control test below
+
 void test_distance_sensor(void) {
     i2c_master_bus_config_t bus_cfg = {
         .i2c_port = I2C_NUM_0, .sda_io_num = I2C_SDA_GPIO, .scl_io_num = I2C_SCL_GPIO ,
@@ -169,7 +171,10 @@ void test_encoder(void) {
 #define FAN_DUTY_PER_DETENT       20
 #define ENCODER_COUNTS_PER_DETENT 4   // this encoder gives 4 counts per detent
 
-// Control fan duty with the encoder knob. Starts at 0; clamped to 0..FAN_DUTY_MAX.
+// Control fan duty with the encoder knob (open loop). Starts at 0; clamped to
+// 0..FAN_DUTY_MAX. Runs at the ToF sensor's rate (~30 Hz) and publishes one
+// telemetry sample per good reading, so the ball height for a given duty can be
+// logged -- e.g. to find the hover duty for P_BASE_DUTY. No setpoint: sent as 0.
 void test_fan_encoder(void) {
     encoder_handle_t enc;
     ESP_ERROR_CHECK(encoder_init(&(encoder_config_t){ .gpio_a = ENCODER_A_GPIO,
@@ -177,22 +182,60 @@ void test_fan_encoder(void) {
     fan_handle_t fan;
     ESP_ERROR_CHECK(fan_init(&(fan_config_t){ .pwm_gpio = FAN_PWM_GPIO }, &fan));
 
+    tof_start_ranging();
+
     int last_duty = -1;
+
+    // For the velocity estimate: previous good sample (dist, time).
+    uint16_t prev_mm   = 0;
+    int64_t  prev_t_us = -1;
+
+    telemetry_init();
+
     while (1) {
+        uint8_t ready = 0, status = 0;
+        uint16_t mm = 0;
+        while (!ready) { VL53L1X_CheckForDataReady(DEV, &ready); vTaskDelay(1); }
+        VL53L1X_GetRangeStatus(DEV, &status);
+        VL53L1X_GetDistance(DEV, &mm);
+        VL53L1X_ClearInterrupt(DEV);
+        int64_t t_us = esp_timer_get_time();   // sample time = when the reading came in
+
         int count = 0;
         ESP_ERROR_CHECK(encoder_get_count(enc, &count));
 
         int detents = count / ENCODER_COUNTS_PER_DETENT;
-        int duty    = detents * FAN_DUTY_PER_DETENT;
+        int request = detents * FAN_DUTY_PER_DETENT;   // knob request, before clamping
+        int duty    = request;
         if (duty < 0)                 duty = 0;
         if (duty > (int)FAN_DUTY_MAX) duty = FAN_DUTY_MAX;
 
         if (duty != last_duty) {             // only update/log on change
-            fan_set_duty(fan, (uint32_t)duty);
+            ESP_ERROR_CHECK(fan_set_duty(fan, (uint32_t)duty));
             ESP_LOGI("fan+enc", "detents %d -> fan %d", detents, duty);
             last_duty = duty;
         }
-        vTaskDelay(pdMS_TO_TICKS(20));
+
+        // Bad reading (no ball in range etc.): the knob still works, just no sample.
+        if (status != 0) continue;
+
+        // Finite-difference velocity over consecutive good samples (0 on the first).
+        float vel = 0.0f;
+        if (prev_t_us >= 0 && t_us > prev_t_us) {
+            vel = ((float)mm - (float)prev_mm) * 1e6f / (float)(t_us - prev_t_us);
+        }
+        prev_mm   = mm;
+        prev_t_us = t_us;
+
+        telemetry_publish(&(telem_t){
+            .t_ms     = (uint32_t)(t_us / 1000),
+            .setpoint = 0,   // open loop: no target
+            .dist_mm  = mm,
+            .vel      = vel,
+            .u        = (float)request,
+            .pwm      = (uint16_t)duty,
+            .rpm      = -1,  // no tach input wired up yet
+        });
     }
 }
 
