@@ -194,6 +194,25 @@ Stats from 40 s to the end of each run (after the start-up transient):
   0.5 -- an I term (or a higher `P_BASE_DUTY`) is needed to remove it.
 
 --------------------------------------------------------------------------------
+## P control with Kp = 0.8 ticks/mm: probably Ku
+
+`test_distance_p_control()`, same rig and setpoint (150 mm), Kp = 0.8 ticks/mm
+(~0.039 %/mm), run `run_20261207_205128` (~690 s):
+
+![P control, Kp 0.8 ticks/mm](docs/p_control_kp0.8.png)
+
+- After the start-up transient (ball shoots up to the sensor, ~0-40 s), the
+  ball settles into a **clear, regular oscillation** around the setpoint, and
+  from ~180 s to the end its amplitude stays about the same (roughly 50-250 mm)
+  instead of growing or dying out.
+- **Period ~5 s** (about 135 cycles in 690 s).
+- Stats from 40 s on: mean 144 mm (offset -6 mm), std dev 56 mm, 5-95 % range
+  54-226 mm; fan power 71-81 %, never on the 61 / 91 % clamps.
+
+Compared to the 0.3-0.5 runs above, the oscillation here is much more distinct
+and stable, so **Kp = 0.8 is probably the ultimate gain Ku**, with **Tu = 5 s**.
+
+--------------------------------------------------------------------------------
 ## PI control: Ziegler-Nichols gains
 
 Pure P leaves the ~20 mm offset seen above. An integral term removes it: it
@@ -202,30 +221,43 @@ duty, and `P_BASE_DUTY` becomes only the starting guess.
 
 ### Tuning (closed-loop Ziegler-Nichols)
 
-From the P runs, taking:
+From the Kp = 0.8 run above:
 
-- **Ku = 0.4 ticks/mm**: the ultimate gain, where the ball oscillates steadily
+- **Ku = 0.8 ticks/mm**: the ultimate gain, where the ball oscillates steadily
   (neither growing nor dying out),
-- **Tu = 6 s**: the period of that oscillation.
+- **Tu = 5 s**: the period of that oscillation.
+
+**Ziegler-Nichols:**
 
 | Controller | Kp | Ti | Ki = Kp / Ti | Td | Kd = Kp * Td |
 |---|---|---|---|---|---|
-| P   | 0.5 Ku = 0.20 | - | - | - | - |
-| **PI**  | **0.45 Ku = 0.18** | **Tu / 1.2 = 5.0 s** | **0.036** | - | - |
-| PID | 0.6 Ku = 0.24 | Tu / 2 = 3.0 s | 0.08 | Tu / 8 = 0.75 s | 0.18 |
+| P   | 0.5 Ku = 0.40 | - | - | - | - |
+| **PI**  | **0.45 Ku = 0.36** | **Tu / 1.2 = 4.17 s** | **0.086** | - | - |
+| **PID** | **0.6 Ku = 0.48** | **Tu / 2 = 2.5 s** | **0.192** | **Tu / 8 = 0.625 s** | **0.30** |
+
+**Tyreus-Luyben** (calmer: less overshoot, slower to remove the offset):
+
+| Controller | Kp | Ti | Ki = Kp / Ti | Td | Kd = Kp * Td |
+|---|---|---|---|---|---|
+| PI  | Ku / 3.2 = 0.25  | 2.2 Tu = 11 s | 0.023 | - | - |
+| PID | Ku / 2.2 = 0.36  | 2.2 Tu = 11 s | 0.033 | Tu / 6.3 = 0.79 s | 0.29 |
 
 Units: Kp in ticks/mm, Ki in ticks/(mm*s), Kd in ticks*s/mm (ticks of fan duty
 out of `FAN_DUTY_MAX` = 2048). The integral is accumulated as
-`integ += Ki * err * dt` with `dt` in seconds, so a steady 50 mm error grows the
-I term by ~1.8 ticks/s.
+`integ += Ki * err * dt` with `dt` in seconds, so with the ZN PI gains a steady
+50 mm error grows the I term by ~4.3 ticks/s. The D term is `Kd * d(err)/dt`,
+in practice `-Kd * vel` on the measured distance (sign as for err).
+
+(An earlier guess, Ku = 0.4 and Tu = 6 s from the 0.3-0.5 runs, gave ZN PI
+Kp = 0.18, Ki = 0.036; superseded by the clearer Kp = 0.8 run.)
 
 Caveats:
 
 - ZN aims at quarter-amplitude decay, so expect a large first overshoot and a
-  few swings before the ball settles. A calmer alternative is Tyreus-Luyben:
-  Kp = Ku / 3.2 = 0.125, Ti = 2.2 Tu = 13.2 s, Ki = 0.0095.
+  few swings before the ball settles. If that is too much, use the
+  Tyreus-Luyben gains.
 - Ku is only as good as the knob step it was found with: at 0.1 ticks/mm per
-  detent, the true oscillation point lies somewhere between 0.3 and 0.5.
+  detent, the true oscillation point lies somewhere around 0.7-0.9.
 - The numbers depend on the rig (fan, tube, ball, `P_BASE_DUTY`), so they have
   to be re-measured on a different setup.
 

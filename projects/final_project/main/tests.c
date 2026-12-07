@@ -383,13 +383,13 @@ void test_distance_p_control(void) {
 // PI regulation: same rig and setpoint as the P test, gains from Ziegler-Nichols.
 // ---------------------------------------------------------------------------
 
-// Ziegler-Nichols (closed loop) from the P runs: ultimate gain Ku = 0.4 ticks/mm,
-// oscillation period Tu = 6 s.
-//   Kp = 0.45 * Ku      = 0.18  ticks/mm
-//   Ti = Tu / 1.2       = 5.0   s
-//   Ki = Kp / Ti        = 0.036 ticks/(mm*s)
-#define PI_KU   0.4f
-#define PI_TU_S 6.0f
+// Ziegler-Nichols (closed loop) from the Kp = 0.8 P run: ultimate gain
+// Ku = 0.8 ticks/mm, oscillation period Tu = 5 s (see README).
+//   Kp = 0.45 * Ku      = 0.36   ticks/mm
+//   Ti = Tu / 1.2       = 4.17   s
+//   Ki = Kp / Ti        = 0.0864 ticks/(mm*s)
+#define PI_KU   0.8f
+#define PI_TU_S 5.0f
 #define PI_KP   (0.45f * PI_KU)
 #define PI_KI   (PI_KP / (PI_TU_S / 1.2f))
 
