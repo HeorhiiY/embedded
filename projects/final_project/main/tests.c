@@ -262,9 +262,9 @@ void test_fan_encoder(void) {
 #define P_MAX_DUTY  1864  // was 91%
 
 // Knob -> Kp, in ticks of fan duty per mm of error. One detent = one step,
-// so at 0.2 a 50 mm error asks for 10 more ticks per detent turned in.
+// so at 0.1 a 50 mm error asks for 5 more ticks per detent turned in.
 // Starts at 0 (open loop, fan held at BASE): turn the knob up until it holds.
-#define P_KP_PER_DETENT 0.2f   // ~0.01%/mm, the old step
+#define P_KP_PER_DETENT 0.1f   // ~0.005%/mm per detent (was 0.2)
 #define P_KP_MAX        20.0f  // ~1%/mm, the old cap
 
 // Bring up the I2C bus and the VL53L1X, ranging continuously at ~30 Hz.

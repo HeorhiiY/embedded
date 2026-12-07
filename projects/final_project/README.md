@@ -156,6 +156,44 @@ pick the right power.
 (The setpoint line at 0 is just a placeholder: open loop has no target.)
 
 --------------------------------------------------------------------------------
+## P control with Kp = 0.3, 0.4, 0.5 ticks/mm
+
+`test_distance_p_control()`, setpoint 150 mm, `P_BASE_DUTY` 1556 ticks (76 %),
+Kp in ticks of duty per mm of error (0.3 / 0.4 / 0.5 ticks/mm = 0.015 / 0.020 /
+0.024 %/mm). Kp was dialled in with the knob at the start of each run, which is
+the ramp in fan power during the first ~8 s; the ball then shoots up to the
+sensor (~0 mm at ~10 s) before settling into oscillation.
+
+Stats from 40 s to the end of each run (after the start-up transient):
+
+| Kp [ticks/mm] | run | mean dist | offset | std dev | 5-95 % range | fan power |
+|---|---|---|---|---|---|---|
+| 0.3 | `run_20261207_183110` | 168 mm | +18 mm | 24 mm | 131-209 mm | 75.4-77.4 % |
+| 0.4 | `run_20261207_183342` | 174 mm | +24 mm | 17 mm | 143-202 mm | 75.3-77.4 % |
+| 0.5 | `run_20261207_183623` | 170 mm | +20 mm | 34 mm | 122-241 mm | 74.4-78.8 % |
+
+**Kp = 0.3**
+
+![P control, Kp 0.3 ticks/mm](docs/p_control_kp0.3.png)
+
+**Kp = 0.4**
+
+![P control, Kp 0.4 ticks/mm](docs/p_control_kp0.4.png)
+
+**Kp = 0.5**
+
+![P control, Kp 0.5 ticks/mm](docs/p_control_kp0.5.png)
+
+- All three hold the ball around the setpoint but never settle: the distance
+  keeps oscillating, and the fan output never reaches its 61 / 91 % clamps.
+- 0.4 is the calmest (smallest spread, most regular oscillation); 0.5 swings
+  the most (84-264 mm), with bursts of larger oscillation (e.g. ~80-95 s).
+- All three sit ~20 mm **above** the setpoint in distance, i.e. the ball rides
+  ~20 mm lower than the target (sensor is above the ball). That is the expected
+  steady-state offset of pure P control, and it does not shrink between 0.3 and
+  0.5 -- an I term (or a higher `P_BASE_DUTY`) is needed to remove it.
+
+--------------------------------------------------------------------------------
 ## Telemetry logging
 
 The P-control loop prints one machine-readable line per sample on UART0
