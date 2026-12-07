@@ -132,3 +132,30 @@ I (153268) p-ctl: 134 mm | err -16 | Kp 0.030 (3 det) -> fan 76%
 
 nice oscilations around the middle with Kp = 0.03 
 
+
+--------------------------------------------------------------------------------
+## Telemetry logging
+
+The P-control loop prints one machine-readable line per sample on UART0
+(`main/telemetry.c`):
+
+```
+H,t_ms,setpoint,dist_mm,vel,u,pwm,rpm      <- once at start
+D,12345,150,142,-35.2,75.76,76,-1          <- every sample (~30 Hz)
+```
+
+`tools/serial_logger.py` writes each run to `runs/run_YYYYmmdd_HHMMSS.csv`
+and prints every other line (ESP_LOG messages) to the terminal.
+
+```
+pip install -r tools/requirements.txt
+python -m serial.tools.list_ports -v                     # find the port (1A86:55D3 = the board)
+python tools/serial_logger.py --port /dev/ttyACM0 # --out runs/         # --baud 115200 
+```
+
+- The logger opens the port **without resetting** the ESP32. The `H` line is
+  printed only once at boot, so press EN/RESET after starting the logger to
+  begin a new CSV. `D` lines that arrive before any header are skipped.
+- Don't run `idf.py monitor` at the same time: only one program can hold the port.
+- Stop the logger (Ctrl+C) before `idf.py flash`, then start it again afterwards.
+- `rpm` is `-1` until a tach input is wired up.

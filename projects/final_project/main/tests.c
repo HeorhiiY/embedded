@@ -7,7 +7,9 @@
 #include "VL53L1X_api.h"
 #include "VL53L1X_calibration.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "config.h"
+#include "telemetry.h"
 #include "fan.h"
 #include "encoder.h"
 
@@ -257,8 +259,14 @@ void test_distance_p_control(void) {
     tof_start_ranging();
 
     uint8_t power = P_BASE_PERCENT;   // held across bad readings
-    int     ticks = 0;
+    int     last_detents = INT32_MIN; // forces one Kp log line on the first sample
     ESP_ERROR_CHECK(fan_set_power(fan, power));
+
+    // For the velocity estimate: previous good sample (dist, time).
+    uint16_t prev_mm   = 0;
+    int64_t  prev_t_us = -1;
+
+    telemetry_init();
 
     while (1) {
         uint8_t ready = 0, status = 0;
@@ -267,6 +275,7 @@ void test_distance_p_control(void) {
         VL53L1X_GetRangeStatus(DEV, &status);
         VL53L1X_GetDistance(DEV, &mm);
         VL53L1X_ClearInterrupt(DEV);
+        int64_t t_us = esp_timer_get_time();   // sample time = when the reading came in
 
         int   count   = 0;
         ESP_ERROR_CHECK(encoder_get_count(enc, &count));
@@ -284,18 +293,37 @@ void test_distance_p_control(void) {
 
         // Positive error => ball is below target => needs more fan.
         float err = P_SENSOR_ABOVE_BALL ? (float)mm - P_TARGET_MM : P_TARGET_MM - (float)mm;
-        float out = P_BASE_PERCENT + kp * err;
+        float u   = P_BASE_PERCENT + kp * err;   // raw controller output, logged unclamped
+        float out = u;
         if (out < P_MIN_PERCENT) out = P_MIN_PERCENT;
         if (out > P_MAX_PERCENT) out = P_MAX_PERCENT;
 
         power = (uint8_t)(out + 0.5f);
         ESP_ERROR_CHECK(fan_set_power(fan, power));
 
-        if (++ticks % 5 == 0) {      // ~6 lines/s instead of 30
-            // Kp printed as integer parts: picolibc's printf may drop %f.
+        // Finite-difference velocity over consecutive good samples (0 on the first).
+        float vel = 0.0f;
+        if (prev_t_us >= 0 && t_us > prev_t_us) {
+            vel = ((float)mm - (float)prev_mm) * 1e6f / (float)(t_us - prev_t_us);
+        }
+        prev_mm   = mm;
+        prev_t_us = t_us;
+
+        telemetry_publish(&(telem_t){
+            .t_ms     = (uint32_t)(t_us / 1000),
+            .setpoint = P_TARGET_MM,
+            .dist_mm  = mm,
+            .vel      = vel,
+            .u        = u,
+            .pwm      = power,
+            .rpm      = -1,   // no tach input wired up yet
+        });
+
+        // Human-readable: only when the knob actually moves, not every sample.
+        if (detents != last_detents) {
             int kp_milli = (int)(kp * 1000.0f + 0.5f);
-            ESP_LOGI("p-ctl", "%u mm | err %+d | Kp %d.%03d (%d det) -> fan %u%%", mm, (int)err,
-                     kp_milli / 1000, kp_milli % 1000, detents, power);
+            ESP_LOGI("p-ctl", "Kp %d.%03d (%d det)", kp_milli / 1000, kp_milli % 1000, detents);
+            last_detents = detents;
         }
     }
 }
