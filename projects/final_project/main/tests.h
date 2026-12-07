@@ -14,3 +14,4 @@ void test_fan_encoder(void);       // fan duty follows the encoder knob, + ToF t
 void test_distance_p_control(void);  // P control of ball height, Kp from the encoder
 void test_distance_pi_control(void); // PI control of ball height, fixed Ziegler-Nichols gains
 void test_distance_pid_control(pid_rule_t rule);  // PID, gains from rule, D filter tau from the knob
+void test_relay_autotune(void);       // relay (bang-bang +/-d around hover) limit cycle, for Ku/Pu

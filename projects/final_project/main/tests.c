@@ -502,3 +502,79 @@ void test_distance_pid_control(pid_rule_t rule) {
              g.kp, g.ki, g.kd, BALL_KU, BALL_TU_S);
     ball_loop(&pid, fan, "pid-ctl", pid_knob_to_tau, &knob);
 }
+
+// ---------------------------------------------------------------------------
+// Relay autotuning (Astrom-Hagglund): no PID, the fan is switched like an
+// on/off relay around the hover duty and the ball settles into a limit cycle.
+// For now this only drives the relay and streams telemetry; Pu, a, Ku and the
+// Tyreus-Luyben gains get worked out from the logged run.
+// ---------------------------------------------------------------------------
+
+// Relay output = RELAY_U0 +/- RELAY_D. U0 should be as close to the true hover
+// duty as possible, otherwise the cycle is lopsided (longer on one side) and
+// the Ku estimate gets worse. Expected amplitude a ~ 4 d / (pi Ku): with the
+// old Ku ~ 0.8 ticks/mm and d = 40 that is ~65 mm; scale d to taste.
+#define RELAY_U0     P_BASE_DUTY  // ticks
+#define RELAY_D      80           // ticks, 10=~0.5% of FAN_DUTY_MAX
+#define RELAY_EPS_MM 5            // hysteresis band +/- around the setpoint, mm
+
+// Relay control of ball height. Same rig and setpoint as the P/PI/PID tests,
+// one iteration per sensor sample (~30 Hz). Ball below the setpoint by more
+// than eps -> U0 + d; above it by more than eps -> U0 - d; inside the band the
+// relay keeps its last state. Bad readings hold the last duty.
+//
+// Telemetry: u = pwm = relay output, p = +/-d (the relay state), i = d = 0.
+void test_relay_autotune(void) {
+    fan_handle_t fan;
+    ESP_ERROR_CHECK(fan_init(&(fan_config_t){ .pwm_gpio = FAN_PWM_GPIO }, &fan));
+
+    tof_start_ranging();
+
+    int      relay     = +1;               // start pushing up, ball is on the floor
+    uint32_t duty      = RELAY_U0 + RELAY_D;
+    uint16_t prev_mm   = 0;
+    int64_t  prev_t_us = -1;
+    ESP_ERROR_CHECK(fan_set_duty(fan, duty));
+
+    ESP_LOGI("relay", "u0 %d, d %d ticks, eps %d mm, setpoint %d mm",
+             RELAY_U0, RELAY_D, RELAY_EPS_MM, P_TARGET_MM);
+    telemetry_init();
+
+    while (1) {
+        uint16_t mm = 0;
+        uint8_t  status = 0;
+        int64_t  t_us = 0;
+        tof_wait_sample(&mm, &status, &t_us);
+
+        if (status != 0) {
+            ESP_LOGW("relay", "range status %u, holding fan %" PRIu32, status, duty);
+            continue;
+        }
+
+        // How far the ball is BELOW the setpoint, mm (negative = above it).
+        int below = P_SENSOR_ABOVE_BALL ? (int)mm - P_TARGET_MM : P_TARGET_MM - (int)mm;
+        if (below > RELAY_EPS_MM)  relay = +1;
+        if (below < -RELAY_EPS_MM) relay = -1;
+
+        duty = (uint32_t)(RELAY_U0 + relay * RELAY_D);
+        ESP_ERROR_CHECK(fan_set_duty(fan, duty));
+
+        float vel = 0.0f;
+        if (prev_t_us >= 0 && t_us > prev_t_us) {
+            vel = ((float)mm - (float)prev_mm) * 1e6f / (float)(t_us - prev_t_us);
+        }
+        prev_mm   = mm;
+        prev_t_us = t_us;
+
+        telemetry_publish(&(telem_t){
+            .t_ms     = (uint32_t)(t_us / 1000),
+            .setpoint = P_TARGET_MM,
+            .dist_mm  = mm,
+            .vel      = vel,
+            .u        = (float)duty,
+            .pwm      = (uint16_t)duty,
+            .rpm      = -1,   // no tach input wired up yet
+            .p        = (float)(relay * RELAY_D),
+        });
+    }
+}
