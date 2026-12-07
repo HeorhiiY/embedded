@@ -60,3 +60,75 @@ I (319689) p-ctl: 24 mm | err -126 | Kp 0.060 (6 det) -> fan 82%
 
 unfortunately, the fan power to force output is dependent on the setup, so recreating it might not lead to the same coefficients without
 
+--------------------------------------------------------------------------------
+Now with final setup, the implortant part was to get the P_base right, os with p component only there are oscilations around the desired value, not shifted.
+
+
+
+
+I (143328) p-ctl: 142 mm | err -8 | Kp 0.030 (3 det) -> fan 76%
+I (143488) p-ctl: 146 mm | err -4 | Kp 0.030 (3 det) -> fan 76%
+I (143648) p-ctl: 152 mm | err +2 | Kp 0.030 (3 det) -> fan 76%
+I (143818) p-ctl: 160 mm | err +10 | Kp 0.030 (3 det) -> fan 76%
+I (143978) p-ctl: 164 mm | err +14 | Kp 0.030 (3 det) -> fan 76%
+I (144138) p-ctl: 167 mm | err +17 | Kp 0.030 (3 det) -> fan 77%
+I (144298) p-ctl: 170 mm | err +20 | Kp 0.030 (3 det) -> fan 77%
+I (144468) p-ctl: 175 mm | err +25 | Kp 0.030 (3 det) -> fan 77%
+I (144628) p-ctl: 181 mm | err +31 | Kp 0.030 (3 det) -> fan 77%
+I (144788) p-ctl: 177 mm | err +27 | Kp 0.030 (3 det) -> fan 77%
+I (144958) p-ctl: 179 mm | err +29 | Kp 0.030 (3 det) -> fan 77%
+I (145118) p-ctl: 180 mm | err +30 | Kp 0.030 (3 det) -> fan 77%
+I (145278) p-ctl: 179 mm | err +29 | Kp 0.030 (3 det) -> fan 77%
+I (145448) p-ctl: 174 mm | err +24 | Kp 0.030 (3 det) -> fan 77%
+I (145608) p-ctl: 170 mm | err +20 | Kp 0.030 (3 det) -> fan 77%
+I (145768) p-ctl: 163 mm | err +13 | Kp 0.030 (3 det) -> fan 76%
+I (145928) p-ctl: 161 mm | err +11 | Kp 0.030 (3 det) -> fan 76%
+I (146098) p-ctl: 158 mm | err +8 | Kp 0.030 (3 det) -> fan 76%
+I (146258) p-ctl: 150 mm | err +0 | Kp 0.030 (3 det) -> fan 76%
+I (146418) p-ctl: 145 mm | err -5 | Kp 0.030 (3 det) -> fan 76%
+I (146588) p-ctl: 135 mm | err -15 | Kp 0.030 (3 det) -> fan 76%
+I (146748) p-ctl: 133 mm | err -17 | Kp 0.030 (3 det) -> fan 75%
+I (146908) p-ctl: 133 mm | err -17 | Kp 0.030 (3 det) -> fan 75%
+I (147078) p-ctl: 125 mm | err -25 | Kp 0.030 (3 det) -> fan 75%
+I (147238) p-ctl: 124 mm | err -26 | Kp 0.030 (3 det) -> fan 75%
+I (147398) p-ctl: 120 mm | err -30 | Kp 0.030 (3 det) -> fan 75%
+I (147558) p-ctl: 120 mm | err -30 | Kp 0.030 (3 det) -> fan 75%
+I (147728) p-ctl: 121 mm | err -29 | Kp 0.030 (3 det) -> fan 75%
+I (147888) p-ctl: 122 mm | err -28 | Kp 0.030 (3 det) -> fan 75%
+I (148048) p-ctl: 126 mm | err -24 | Kp 0.030 (3 det) -> fan 75%
+I (148218) p-ctl: 125 mm | err -25 | Kp 0.030 (3 det) -> fan 75%
+I (148378) p-ctl: 130 mm | err -20 | Kp 0.030 (3 det) -> fan 75%
+I (148538) p-ctl: 136 mm | err -14 | Kp 0.030 (3 det) -> fan 76%
+I (148698) p-ctl: 142 mm | err -8 | Kp 0.030 (3 det) -> fan 76%
+I (148868) p-ctl: 152 mm | err +2 | Kp 0.030 (3 det) -> fan 76%
+I (149028) p-ctl: 157 mm | err +7 | Kp 0.030 (3 det) -> fan 76%
+I (149188) p-ctl: 161 mm | err +11 | Kp 0.030 (3 det) -> fan 76%
+I (149358) p-ctl: 170 mm | err +20 | Kp 0.030 (3 det) -> fan 77%
+I (149518) p-ctl: 177 mm | err +27 | Kp 0.030 (3 det) -> fan 77%
+I (149678) p-ctl: 177 mm | err +27 | Kp 0.030 (3 det) -> fan 77%
+I (149848) p-ctl: 184 mm | err +34 | Kp 0.030 (3 det) -> fan 77%
+I (150008) p-ctl: 189 mm | err +39 | Kp 0.030 (3 det) -> fan 77%
+I (150168) p-ctl: 191 mm | err +41 | Kp 0.030 (3 det) -> fan 77%
+I (150328) p-ctl: 189 mm | err +39 | Kp 0.030 (3 det) -> fan 77%
+I (150498) p-ctl: 185 mm | err +35 | Kp 0.030 (3 det) -> fan 77%
+I (150658) p-ctl: 184 mm | err +34 | Kp 0.030 (3 det) -> fan 77%
+I (150818) p-ctl: 180 mm | err +30 | Kp 0.030 (3 det) -> fan 77%
+I (150988) p-ctl: 173 mm | err +23 | Kp 0.030 (3 det) -> fan 77%
+I (151148) p-ctl: 171 mm | err +21 | Kp 0.030 (3 det) -> fan 77%
+I (151308) p-ctl: 162 mm | err +12 | Kp 0.030 (3 det) -> fan 76%
+I (151478) p-ctl: 157 mm | err +7 | Kp 0.030 (3 det) -> fan 76%
+I (151638) p-ctl: 150 mm | err +0 | Kp 0.030 (3 det) -> fan 76%
+I (151798) p-ctl: 143 mm | err -7 | Kp 0.030 (3 det) -> fan 76%
+I (151958) p-ctl: 140 mm | err -10 | Kp 0.030 (3 det) -> fan 76%
+I (152128) p-ctl: 135 mm | err -15 | Kp 0.030 (3 det) -> fan 76%
+I (152288) p-ctl: 128 mm | err -22 | Kp 0.030 (3 det) -> fan 75%
+I (152448) p-ctl: 128 mm | err -22 | Kp 0.030 (3 det) -> fan 75%
+I (152618) p-ctl: 132 mm | err -18 | Kp 0.030 (3 det) -> fan 75%
+I (152778) p-ctl: 128 mm | err -22 | Kp 0.030 (3 det) -> fan 75%
+I (152938) p-ctl: 132 mm | err -18 | Kp 0.030 (3 det) -> fan 75%
+I (153108) p-ctl: 132 mm | err -18 | Kp 0.030 (3 det) -> fan 75%
+I (153268) p-ctl: 134 mm | err -16 | Kp 0.030 (3 det) -> fan 76%
+
+
+nice oscilations around the middle with Kp = 0.03 
+

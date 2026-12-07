@@ -203,9 +203,9 @@ void test_fan_encoder(void) {
 // The fan does nothing useful below ~85%, so the P term rides on top of a bias:
 // BASE is the open-loop guess at hover power, and the output is clamped to the
 // band where the fan actually spins. Tune BASE first with test_fan(), at Kp = 0.
-#define P_BASE_PERCENT 90
-#define P_MIN_PERCENT  80
-#define P_MAX_PERCENT  100
+#define P_BASE_PERCENT 76
+#define P_MIN_PERCENT  61
+#define P_MAX_PERCENT  91
 
 // Knob -> Kp, in percent of fan power per mm of error. One detent = one step,
 // so at 0.01 a 50 mm error asks for 0.5% more fan per detent turned in.
