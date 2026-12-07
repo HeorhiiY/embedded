@@ -10,6 +10,16 @@ extern "C" {
 /** Opaque handle to a single fan instance. */
 typedef struct fan_t *fan_handle_t;
 
+/**
+ * Fan duty is given in raw LEDC ticks: 0 = off .. FAN_DUTY_MAX = full blast.
+ *
+ * 11 bits is the finest LEDC can do at the default 25 kHz: the 80 MHz APB clock
+ * gives 3200 counts per period, and the resolution must be a power of two below
+ * that. (It also caps pwm_freq_hz at ~39 kHz; above that the timer config fails.)
+ */
+#define FAN_DUTY_BITS 11
+#define FAN_DUTY_MAX  (1u << FAN_DUTY_BITS) /* 2048 = full power (constant level) */
+
 /** Configuration for one 4-wire PWM ("Intel 4-wire") fan. */
 typedef struct {
     int      pwm_gpio;     /**< GPIO driving the fan PWM line (through the transistor). */
@@ -23,7 +33,7 @@ typedef struct {
  *
  * NOTE: the PWM line is driven through an INVERTING transistor (ESP pin high =>
  * fan PWM pin low). The duty is complemented internally, so the public API here
- * always speaks plain "fan power": 0 = off, 100 = full blast.
+ * always speaks plain fan duty: 0 = off, FAN_DUTY_MAX = full blast.
  *
  * @param cfg  Configuration; pwm_gpio must be a valid GPIO.
  * @param out  Receives the fan handle on success.
@@ -32,15 +42,15 @@ typedef struct {
 esp_err_t fan_init(const fan_config_t *cfg, fan_handle_t *out);
 
 /**
- * Set fan power.
+ * Set fan duty.
  *
- * @param fan      Handle from fan_init().
- * @param percent  0 = off .. 100 = full. Values above 100 are clamped.
+ * @param fan   Handle from fan_init().
+ * @param duty  Raw LEDC ticks, 0 = off .. FAN_DUTY_MAX = full. Larger values are clamped.
  */
-esp_err_t fan_set_power(fan_handle_t fan, uint8_t percent);
+esp_err_t fan_set_duty(fan_handle_t fan, uint32_t duty);
 
-/** Read back the last power set, in percent (0..100). */
-esp_err_t fan_get_power(fan_handle_t fan, uint8_t *percent);
+/** Read back the last duty set, in raw ticks (0..FAN_DUTY_MAX). */
+esp_err_t fan_get_duty(fan_handle_t fan, uint32_t *duty);
 
 /** Stop the fan (leaves it OFF) and release its resources. */
 esp_err_t fan_deinit(fan_handle_t fan);

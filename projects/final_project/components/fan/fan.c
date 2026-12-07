@@ -11,8 +11,7 @@
 static const char *TAG = "fan";
 
 #define FAN_PWM_DEFAULT_HZ 25000u             /* 4-wire spec: ~25 kHz */
-#define FAN_DUTY_RES       LEDC_TIMER_10_BIT  /* 10-bit resolution    */
-#define FAN_DUTY_FULL      (1u << 10)         /* full scale = 1024 (constant level) */
+#define FAN_DUTY_RES       ((ledc_timer_bit_t)FAN_DUTY_BITS) /* see fan.h */
 
 /* ESP32-S3 has only the low-speed LEDC mode. One fan => fixed timer/channel. */
 #define FAN_SPEED_MODE LEDC_LOW_SPEED_MODE
@@ -22,7 +21,7 @@ static const char *TAG = "fan";
 struct fan_t {
     ledc_mode_t    mode;
     ledc_channel_t channel;
-    uint8_t        power; /* last power set, 0..100 */
+    uint32_t       duty; /* last fan duty set, 0..FAN_DUTY_MAX (before inversion) */
 };
 
 esp_err_t fan_init(const fan_config_t *cfg, fan_handle_t *out)
@@ -61,14 +60,14 @@ esp_err_t fan_init(const fan_config_t *cfg, fan_handle_t *out)
     };
     ESP_RETURN_ON_ERROR(ledc_timer_config(&tcfg), TAG, "ledc_timer");
 
-    /* duty = FAN_DUTY_FULL -> pad constant high -> fan OFF (see invert note). */
+    /* duty = FAN_DUTY_MAX -> pad constant high -> fan OFF (see invert note). */
     ledc_channel_config_t ccfg = {
         .gpio_num   = cfg->pwm_gpio,
         .speed_mode = FAN_SPEED_MODE,
         .channel    = FAN_CHANNEL,
         .timer_sel  = FAN_TIMER,
         .intr_type  = LEDC_INTR_DISABLE,
-        .duty       = FAN_DUTY_FULL,
+        .duty       = FAN_DUTY_MAX,
         .hpoint     = 0,
     };
     ESP_RETURN_ON_ERROR(ledc_channel_config(&ccfg), TAG, "ledc_channel");
@@ -77,38 +76,33 @@ esp_err_t fan_init(const fan_config_t *cfg, fan_handle_t *out)
     ESP_RETURN_ON_FALSE(fan, ESP_ERR_NO_MEM, TAG, "no mem");
     fan->mode    = FAN_SPEED_MODE;
     fan->channel = FAN_CHANNEL;
-    fan->power   = 0;
+    fan->duty    = 0;
 
     *out = fan;
     ESP_LOGI(TAG, "fan on GPIO%d @ %" PRIu32 " Hz (starts off)", cfg->pwm_gpio, freq);
     return ESP_OK;
 }
 
-esp_err_t fan_set_power(fan_handle_t fan, uint8_t percent)
+esp_err_t fan_set_duty(fan_handle_t fan, uint32_t duty)
 {
     ESP_RETURN_ON_FALSE(fan, ESP_ERR_INVALID_ARG, TAG, "null handle");
-    if (percent > 100) {
-        percent = 100;
+    if (duty > FAN_DUTY_MAX) {
+        duty = FAN_DUTY_MAX;
     }
 
-    /* TODO: min_duty curve -- real fans may not start below ~20-30%. For now map
-     * linearly; later reserve a floor so any nonzero request actually spins:
-     *   fan_duty% = (percent == 0) ? 0 : MIN_DUTY + (100 - MIN_DUTY) * percent / 100; */
-    uint32_t fan_duty = (uint32_t)percent * FAN_DUTY_FULL / 100u; /* 0..FAN_DUTY_FULL */
-
     /* INVERT: the transistor flips the signal, so drive the complement. */
-    uint32_t esp_duty = FAN_DUTY_FULL - fan_duty;
+    uint32_t esp_duty = FAN_DUTY_MAX - duty;
 
     ESP_RETURN_ON_ERROR(ledc_set_duty(fan->mode, fan->channel, esp_duty), TAG, "set_duty");
     ESP_RETURN_ON_ERROR(ledc_update_duty(fan->mode, fan->channel), TAG, "update_duty");
-    fan->power = percent;
+    fan->duty = duty;
     return ESP_OK;
 }
 
-esp_err_t fan_get_power(fan_handle_t fan, uint8_t *percent)
+esp_err_t fan_get_duty(fan_handle_t fan, uint32_t *duty)
 {
-    ESP_RETURN_ON_FALSE(fan && percent, ESP_ERR_INVALID_ARG, TAG, "null arg");
-    *percent = fan->power;
+    ESP_RETURN_ON_FALSE(fan && duty, ESP_ERR_INVALID_ARG, TAG, "null arg");
+    *duty = fan->duty;
     return ESP_OK;
 }
 

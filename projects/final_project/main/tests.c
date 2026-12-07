@@ -1,5 +1,7 @@
 #include "tests.h"
 
+#include <inttypes.h>
+
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "driver/i2c_master.h"
@@ -15,15 +17,15 @@
 
 #define DEV 0x52   // ULD passes the 8-bit address; ignored by our platform layer
 
-// Distance -> fan power: closer hand blows harder.
+// Distance -> fan duty: closer hand blows harder.
 // >= FAN_FAR_MM => off, <= FAN_NEAR_MM => full, linear in between. Tune to taste.
 #define FAN_NEAR_MM 50
 #define FAN_FAR_MM  400
 
-static uint8_t distance_to_percent(uint16_t mm) {
-    if (mm <= FAN_NEAR_MM) return 100;
+static uint32_t distance_to_duty(uint16_t mm) {
+    if (mm <= FAN_NEAR_MM) return FAN_DUTY_MAX;
     if (mm >= FAN_FAR_MM)  return 0;
-    return (uint8_t)(100u * (FAN_FAR_MM - mm) / (FAN_FAR_MM - FAN_NEAR_MM));
+    return FAN_DUTY_MAX * (FAN_FAR_MM - mm) / (FAN_FAR_MM - FAN_NEAR_MM);
 }
 
 #define TRANSISTOR_GPIO GPIO_NUM_16
@@ -64,9 +66,9 @@ void test_distance_sensor(void) {
         VL53L1X_GetDistance(DEV, &mm);
         VL53L1X_ClearInterrupt(DEV);
 
-        uint8_t power = distance_to_percent(mm);
-        fan_set_power(fan, power);
-        ESP_LOGI("tof", "%u mm (status %u) -> fan %u%%", mm, status, power);
+        uint32_t duty = distance_to_duty(mm);
+        fan_set_duty(fan, duty);
+        ESP_LOGI("tof", "%u mm (status %u) -> fan %" PRIu32, mm, status, duty);
     }
 }
 
@@ -75,27 +77,31 @@ void test_transistor(void) {
     gpio_set_level(TRANSISTOR_GPIO, 1);
 }
 
-// Set a power level, log it, and hold for 10 s.
-static void fan_hold(fan_handle_t fan, uint8_t percent) {
-    fan_set_power(fan, percent);
-    ESP_LOGI("fan", "power %u%%", percent);
+// Fan sweeps step by this many ticks (~1% of FAN_DUTY_MAX).
+#define FAN_SWEEP_STEP 20
+
+// Set a duty, log it, and hold for 10 s.
+static void fan_hold(fan_handle_t fan, uint32_t duty) {
+    fan_set_duty(fan, duty);
+    ESP_LOGI("fan", "duty %" PRIu32, duty);
     vTaskDelay(pdMS_TO_TICKS(10000));
 }
 
-// Sweep the fan 75..90 by 1 and back, holding each step 10 s. Repeats.
+// Sweep the fan 1840..FAN_DUTY_MAX (~90..100%) and back, holding each step 10 s. Repeats.
 void test_fan(void) {
     fan_handle_t fan;
     ESP_ERROR_CHECK(fan_init(&(fan_config_t){ .pwm_gpio = FAN_PWM_GPIO }, &fan));
 
     while (1) {
-        for (int p = 90; p <= 100; p++) fan_hold(fan, p);   // up
-        for (int p = 99; p >= 91; p--) fan_hold(fan, p);   // and back (75/90 held by the up-sweep)
+        for (int d = 1840; d <= FAN_DUTY_MAX; d += FAN_SWEEP_STEP) fan_hold(fan, d);  // up
+        for (int d = FAN_DUTY_MAX - FAN_SWEEP_STEP; d > 1840; d -= FAN_SWEEP_STEP)
+            fan_hold(fan, d);                                                         // and back
     }
 }
 
-// Hold the given fan power for 5 s, printing the sensor distance every 0.5 s.
-static void fan_step_with_distance(fan_handle_t fan, uint8_t percent) {
-    fan_set_power(fan, percent);
+// Hold the given fan duty for 5 s, printing the sensor distance every 0.5 s.
+static void fan_step_with_distance(fan_handle_t fan, uint32_t duty) {
+    fan_set_duty(fan, duty);
     for (int i = 0; i < 10; i++) {            // 10 x 0.5 s = 5 s
         uint8_t ready = 0, status;
         uint16_t mm;
@@ -103,12 +109,12 @@ static void fan_step_with_distance(fan_handle_t fan, uint8_t percent) {
         VL53L1X_GetRangeStatus(DEV, &status);
         VL53L1X_GetDistance(DEV, &mm);
         VL53L1X_ClearInterrupt(DEV);
-        ESP_LOGI("fan+dist", "fan %u%% | %u mm (status %u)", percent, mm, status);
+        ESP_LOGI("fan+dist", "fan %" PRIu32 " | %u mm (status %u)", duty, mm, status);
         vTaskDelay(pdMS_TO_TICKS(500));
     }
 }
 
-// Sweep the fan 85..100 by 1 and back, 5 s per step.
+// Sweep the fan 1740..FAN_DUTY_MAX (~85..100%) and back, 5 s per step.
 // Prints the sensor distance every 0.5 s throughout. Repeats.
 void test_fan_and_distance(void) {
     i2c_master_bus_config_t bus_cfg = {
@@ -138,8 +144,9 @@ void test_fan_and_distance(void) {
     VL53L1X_StartRanging(DEV);
 
     while (1) {
-        for (int p = 85; p <= 100; p++) fan_step_with_distance(fan, p);   // up
-        for (int p = 99; p >= 86; p--) fan_step_with_distance(fan, p);    // and back
+        for (int d = 1740; d <= FAN_DUTY_MAX; d += FAN_SWEEP_STEP) fan_step_with_distance(fan, d);
+        for (int d = FAN_DUTY_MAX - FAN_SWEEP_STEP; d > 1740; d -= FAN_SWEEP_STEP)
+            fan_step_with_distance(fan, d);                                   // and back
     }
 }
 
@@ -157,12 +164,12 @@ void test_encoder(void) {
     }
 }
 
-// Fan power follows the encoder: each detent changes power by this many percent.
-// Bump it up/down to make the knob coarser or finer.
-#define FAN_PERCENT_PER_DETENT    1
+// Fan duty follows the encoder: each detent changes duty by this many ticks.
+// Bump it up/down to make the knob coarser or finer (1 = finest, 20 ~ 1%).
+#define FAN_DUTY_PER_DETENT       20
 #define ENCODER_COUNTS_PER_DETENT 4   // this encoder gives 4 counts per detent
 
-// Control fan power with the encoder knob. Starts at 0; clamped to 0..100.
+// Control fan duty with the encoder knob. Starts at 0; clamped to 0..FAN_DUTY_MAX.
 void test_fan_encoder(void) {
     encoder_handle_t enc;
     ESP_ERROR_CHECK(encoder_init(&(encoder_config_t){ .gpio_a = ENCODER_A_GPIO,
@@ -170,20 +177,20 @@ void test_fan_encoder(void) {
     fan_handle_t fan;
     ESP_ERROR_CHECK(fan_init(&(fan_config_t){ .pwm_gpio = FAN_PWM_GPIO }, &fan));
 
-    int last_power = -1;
+    int last_duty = -1;
     while (1) {
         int count = 0;
         ESP_ERROR_CHECK(encoder_get_count(enc, &count));
 
         int detents = count / ENCODER_COUNTS_PER_DETENT;
-        int power   = detents * FAN_PERCENT_PER_DETENT;
-        if (power < 0)   power = 0;
-        if (power > 100) power = 100;
+        int duty    = detents * FAN_DUTY_PER_DETENT;
+        if (duty < 0)                 duty = 0;
+        if (duty > (int)FAN_DUTY_MAX) duty = FAN_DUTY_MAX;
 
-        if (power != last_power) {           // only update/log on change
-            fan_set_power(fan, (uint8_t)power);
-            ESP_LOGI("fan+enc", "detents %d -> fan %d%%", detents, power);
-            last_power = power;
+        if (duty != last_duty) {             // only update/log on change
+            fan_set_duty(fan, (uint32_t)duty);
+            ESP_LOGI("fan+enc", "detents %d -> fan %d", detents, duty);
+            last_duty = duty;
         }
         vTaskDelay(pdMS_TO_TICKS(20));
     }
@@ -195,25 +202,26 @@ void test_fan_encoder(void) {
 
 #define P_TARGET_MM 150  // setpoint
 
-// Which way the sensor sees the ball: more fan power lifts the ball higher.
+// Which way the sensor sees the ball: more fan duty lifts the ball higher.
 //   1 = sensor ABOVE the ball looking down -> the gap SHRINKS as power rises
 //   0 = sensor at the FAN looking up       -> the gap GROWS  as power rises
 // Get this wrong and the loop runs away to a rail instead of settling; flip it
 // if the fan slams to 100% (or to the floor) the moment the ball moves.
 #define P_SENSOR_ABOVE_BALL 1
 
-// The fan does nothing useful below ~85%, so the P term rides on top of a bias:
-// BASE is the open-loop guess at hover power, and the output is clamped to the
+// The fan does nothing useful at low duty, so the P term rides on top of a bias:
+// BASE is the open-loop guess at hover duty, and the output is clamped to the
 // band where the fan actually spins. Tune BASE first with test_fan(), at Kp = 0.
-#define P_BASE_PERCENT 76
-#define P_MIN_PERCENT  61
-#define P_MAX_PERCENT  91
+// All in raw ticks of FAN_DUTY_MAX (2048).
+#define P_BASE_DUTY 1556  // was 76%
+#define P_MIN_DUTY  1249  // was 61%
+#define P_MAX_DUTY  1864  // was 91%
 
-// Knob -> Kp, in percent of fan power per mm of error. One detent = one step,
-// so at 0.01 a 50 mm error asks for 0.5% more fan per detent turned in.
+// Knob -> Kp, in ticks of fan duty per mm of error. One detent = one step,
+// so at 0.2 a 50 mm error asks for 10 more ticks per detent turned in.
 // Starts at 0 (open loop, fan held at BASE): turn the knob up until it holds.
-#define P_KP_PER_DETENT 0.01f
-#define P_KP_MAX        1.0f
+#define P_KP_PER_DETENT 0.2f   // ~0.01%/mm, the old step
+#define P_KP_MAX        20.0f  // ~1%/mm, the old cap
 
 // Bring up the I2C bus and the VL53L1X, ranging continuously at ~30 Hz.
 static void tof_start_ranging(void) {
@@ -258,9 +266,9 @@ void test_distance_p_control(void) {
 
     tof_start_ranging();
 
-    uint8_t power = P_BASE_PERCENT;   // held across bad readings
+    uint32_t duty = P_BASE_DUTY;      // held across bad readings
     int     last_detents = INT32_MIN; // forces one Kp log line on the first sample
-    ESP_ERROR_CHECK(fan_set_power(fan, power));
+    ESP_ERROR_CHECK(fan_set_duty(fan, duty));
 
     // For the velocity estimate: previous good sample (dist, time).
     uint16_t prev_mm   = 0;
@@ -287,19 +295,19 @@ void test_distance_p_control(void) {
         if (status != 0) {
             // Out of range / too much ambient light / no target: don't steer on a
             // bogus number, just hold the last output and say so.
-            ESP_LOGW("p-ctl", "range status %u, holding fan %u%%", status, power);
+            ESP_LOGW("p-ctl", "range status %u, holding fan %" PRIu32, status, duty);
             continue;
         }
 
         // Positive error => ball is below target => needs more fan.
         float err = P_SENSOR_ABOVE_BALL ? (float)mm - P_TARGET_MM : P_TARGET_MM - (float)mm;
-        float u   = P_BASE_PERCENT + kp * err;   // raw controller output, logged unclamped
+        float u   = P_BASE_DUTY + kp * err;      // raw controller output, logged unclamped
         float out = u;
-        if (out < P_MIN_PERCENT) out = P_MIN_PERCENT;
-        if (out > P_MAX_PERCENT) out = P_MAX_PERCENT;
+        if (out < P_MIN_DUTY) out = P_MIN_DUTY;
+        if (out > P_MAX_DUTY) out = P_MAX_DUTY;
 
-        power = (uint8_t)(out + 0.5f);
-        ESP_ERROR_CHECK(fan_set_power(fan, power));
+        duty = (uint32_t)(out + 0.5f);
+        ESP_ERROR_CHECK(fan_set_duty(fan, duty));
 
         // Finite-difference velocity over consecutive good samples (0 on the first).
         float vel = 0.0f;
@@ -315,14 +323,13 @@ void test_distance_p_control(void) {
             .dist_mm  = mm,
             .vel      = vel,
             .u        = u,
-            .pwm      = power,
+            .pwm      = (uint16_t)duty,
             .rpm      = -1,   // no tach input wired up yet
         });
 
         // Human-readable: only when the knob actually moves, not every sample.
         if (detents != last_detents) {
-            int kp_milli = (int)(kp * 1000.0f + 0.5f);
-            ESP_LOGI("p-ctl", "Kp %d.%03d (%d det)", kp_milli / 1000, kp_milli % 1000, detents);
+            ESP_LOGI("p-ctl", "Kp %.2f ticks/mm (%d det)", kp, detents);
             last_detents = detents;
         }
     }

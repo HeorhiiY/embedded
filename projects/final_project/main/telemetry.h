@@ -16,8 +16,8 @@ typedef struct {
   uint16_t setpoint;  // target distance, mm
   uint16_t dist_mm;   // measured distance, mm
   float vel;          // d(dist_mm)/dt, mm/s
-  float u;            // controller output before clamping, % fan power
-  uint8_t pwm;        // fan power actually applied, %
+  float u;            // controller output before clamping, raw duty ticks (of FAN_DUTY_MAX)
+  uint16_t pwm;       // fan duty actually applied, raw ticks (0..FAN_DUTY_MAX)
   int32_t rpm;        // fan speed; -1 = not measured (no tach yet)
 } telem_t;
 

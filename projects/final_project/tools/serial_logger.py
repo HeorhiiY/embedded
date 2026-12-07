@@ -31,6 +31,10 @@ import serial
 
 PLOT_PERIOD_S = 0.1  # redraw rate of the live plot
 
+# Full-scale fan duty in raw LEDC ticks: FAN_DUTY_MAX in components/fan/include/fan.h.
+# The firmware and CSV carry raw ticks; only the plot shows percent.
+FAN_DUTY_MAX = 2048
+
 
 def warn(msg):
     print(f"[logger] {msg}", file=sys.stderr, flush=True)
@@ -124,7 +128,7 @@ class LivePlot:
             t_ms = float(row["t_ms"])
             dist = float(row["dist_mm"])
             sp = float(row["setpoint"])
-            pwm = float(row["pwm"])
+            pwm = 100.0 * float(row["pwm"]) / FAN_DUTY_MAX  # ticks -> % for display
         except (KeyError, ValueError):
             return
         if self.t0 is None:
