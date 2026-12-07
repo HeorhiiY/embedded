@@ -10,3 +10,4 @@ void test_fan_and_distance(void);  // sweep fan power + print distance every 0.5
 void test_encoder(void);           // print rotary encoder count
 void test_fan_encoder(void);       // fan duty follows the encoder knob, + ToF telemetry
 void test_distance_p_control(void);  // P control of ball height, Kp from the encoder
+void test_distance_pi_control(void); // PI control of ball height, fixed Ziegler-Nichols gains

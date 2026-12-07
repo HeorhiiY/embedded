@@ -378,3 +378,116 @@ void test_distance_p_control(void) {
         }
     }
 }
+
+// ---------------------------------------------------------------------------
+// PI regulation: same rig and setpoint as the P test, gains from Ziegler-Nichols.
+// ---------------------------------------------------------------------------
+
+// Ziegler-Nichols (closed loop) from the P runs: ultimate gain Ku = 0.4 ticks/mm,
+// oscillation period Tu = 6 s.
+//   Kp = 0.45 * Ku      = 0.18  ticks/mm
+//   Ti = Tu / 1.2       = 5.0   s
+//   Ki = Kp / Ti        = 0.036 ticks/(mm*s)
+#define PI_KU   0.4f
+#define PI_TU_S 6.0f
+#define PI_KP   (0.45f * PI_KU)
+#define PI_KI   (PI_KP / (PI_TU_S / 1.2f))
+
+// dt is capped so the first good sample after a run of bad readings can't add
+// a big step to the integral (~3 samples at 30 Hz).
+#define PI_DT_MAX_S 0.1f
+
+// The integral is stored already multiplied by Ki, in ticks, and clamped to the
+// width of the output band: it never needs to move the output further than that.
+#define PI_I_LIMIT ((float)(P_MAX_DUTY - P_MIN_DUTY))
+
+// PI control of ball height. Fixed gains (no knob); otherwise the same loop as
+// test_distance_p_control(): ~30 Hz, one iteration per measurement, output
+// clamped to P_MIN_DUTY..P_MAX_DUTY around the P_BASE_DUTY bias.
+//
+// The I term removes the steady-state offset of pure P: it keeps growing while
+// any error remains, so in effect it learns the exact hover duty, and BASE is
+// only the starting guess.
+//
+// Anti-windup: while the output sits on a clamp and the error would push it
+// further into that clamp, the integral is frozen. Otherwise, e.g. with the
+// ball lying on the bottom at start-up, it would keep growing and the ball would
+// overshoot badly once it finally moves.
+void test_distance_pi_control(void) {
+    fan_handle_t fan;
+    ESP_ERROR_CHECK(fan_init(&(fan_config_t){ .pwm_gpio = FAN_PWM_GPIO }, &fan));
+
+    tof_start_ranging();
+
+    uint32_t duty  = P_BASE_DUTY;  // held across bad readings
+    float    integ = 0.0f;         // I term, ticks (already x Ki)
+    ESP_ERROR_CHECK(fan_set_duty(fan, duty));
+
+    // Previous good sample (dist, time): for dt and the velocity estimate.
+    uint16_t prev_mm   = 0;
+    int64_t  prev_t_us = -1;
+
+    ESP_LOGI("pi-ctl", "Kp %.3f ticks/mm, Ki %.4f ticks/(mm*s) (ZN: Ku %.2f, Tu %.1f s)",
+             PI_KP, PI_KI, PI_KU, PI_TU_S);
+    telemetry_init();
+
+    while (1) {
+        uint8_t ready = 0, status = 0;
+        uint16_t mm = 0;
+        while (!ready) { VL53L1X_CheckForDataReady(DEV, &ready); vTaskDelay(1); }
+        VL53L1X_GetRangeStatus(DEV, &status);
+        VL53L1X_GetDistance(DEV, &mm);
+        VL53L1X_ClearInterrupt(DEV);
+        int64_t t_us = esp_timer_get_time();   // sample time = when the reading came in
+
+        if (status != 0) {
+            // Don't steer (or integrate) on a bogus number: hold the last output.
+            ESP_LOGW("pi-ctl", "range status %u, holding fan %" PRIu32, status, duty);
+            continue;
+        }
+
+        // Time since the previous good sample, 0 on the first one.
+        float dt = 0.0f;
+        if (prev_t_us >= 0 && t_us > prev_t_us) dt = (float)(t_us - prev_t_us) * 1e-6f;
+        if (dt > PI_DT_MAX_S) dt = PI_DT_MAX_S;
+
+        // Positive error => ball is below target => needs more fan.
+        float err = P_SENSOR_ABOVE_BALL ? (float)mm - P_TARGET_MM : P_TARGET_MM - (float)mm;
+        float p   = PI_KP * err;
+
+        // Anti-windup (conditional integration): skip the update if the output is
+        // already on a clamp and this error would only push it further in.
+        float u_try   = P_BASE_DUTY + p + integ;
+        bool  push_hi = u_try >= P_MAX_DUTY && err > 0.0f;
+        bool  push_lo = u_try <= P_MIN_DUTY && err < 0.0f;
+        if (!push_hi && !push_lo) {
+            integ += PI_KI * err * dt;
+            if (integ >  PI_I_LIMIT) integ =  PI_I_LIMIT;
+            if (integ < -PI_I_LIMIT) integ = -PI_I_LIMIT;
+        }
+
+        float u   = P_BASE_DUTY + p + integ;     // raw controller output, logged unclamped
+        float out = u;
+        if (out < P_MIN_DUTY) out = P_MIN_DUTY;
+        if (out > P_MAX_DUTY) out = P_MAX_DUTY;
+
+        duty = (uint32_t)(out + 0.5f);
+        ESP_ERROR_CHECK(fan_set_duty(fan, duty));
+
+        // Finite-difference velocity over consecutive good samples (0 on the first).
+        float vel = dt > 0.0f ? ((float)mm - (float)prev_mm) / dt : 0.0f;
+        prev_mm   = mm;
+        prev_t_us = t_us;
+
+        telemetry_publish(&(telem_t){
+            .t_ms     = (uint32_t)(t_us / 1000),
+            .setpoint = P_TARGET_MM,
+            .dist_mm  = mm,
+            .vel      = vel,
+            .u        = u,
+            .pwm      = (uint16_t)duty,
+            .rpm      = -1,     // no tach input wired up yet
+            .i        = integ,
+        });
+    }
+}

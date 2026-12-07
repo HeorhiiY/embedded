@@ -194,14 +194,76 @@ Stats from 40 s to the end of each run (after the start-up transient):
   0.5 -- an I term (or a higher `P_BASE_DUTY`) is needed to remove it.
 
 --------------------------------------------------------------------------------
+## PI control: Ziegler-Nichols gains
+
+Pure P leaves the ~20 mm offset seen above. An integral term removes it: it
+keeps growing while any error remains, so in effect it learns the exact hover
+duty, and `P_BASE_DUTY` becomes only the starting guess.
+
+### Tuning (closed-loop Ziegler-Nichols)
+
+From the P runs, taking:
+
+- **Ku = 0.4 ticks/mm**: the ultimate gain, where the ball oscillates steadily
+  (neither growing nor dying out),
+- **Tu = 6 s**: the period of that oscillation.
+
+| Controller | Kp | Ti | Ki = Kp / Ti | Td | Kd = Kp * Td |
+|---|---|---|---|---|---|
+| P   | 0.5 Ku = 0.20 | - | - | - | - |
+| **PI**  | **0.45 Ku = 0.18** | **Tu / 1.2 = 5.0 s** | **0.036** | - | - |
+| PID | 0.6 Ku = 0.24 | Tu / 2 = 3.0 s | 0.08 | Tu / 8 = 0.75 s | 0.18 |
+
+Units: Kp in ticks/mm, Ki in ticks/(mm*s), Kd in ticks*s/mm (ticks of fan duty
+out of `FAN_DUTY_MAX` = 2048). The integral is accumulated as
+`integ += Ki * err * dt` with `dt` in seconds, so a steady 50 mm error grows the
+I term by ~1.8 ticks/s.
+
+Caveats:
+
+- ZN aims at quarter-amplitude decay, so expect a large first overshoot and a
+  few swings before the ball settles. A calmer alternative is Tyreus-Luyben:
+  Kp = Ku / 3.2 = 0.125, Ti = 2.2 Tu = 13.2 s, Ki = 0.0095.
+- Ku is only as good as the knob step it was found with: at 0.1 ticks/mm per
+  detent, the true oscillation point lies somewhere between 0.3 and 0.5.
+- The numbers depend on the rig (fan, tube, ball, `P_BASE_DUTY`), so they have
+  to be re-measured on a different setup.
+
+### Implementation: `test_distance_pi_control()`
+
+Same rig, setpoint (150 mm), bias and clamps as the P test (`P_BASE_DUTY` 1556,
+`P_MIN_DUTY`..`P_MAX_DUTY` = 1249..1864 ticks). The gains are fixed: `PI_KU` and
+`PI_TU_S` in `main/tests.c`, with Kp and Ki derived from them at compile time
+(the knob is not used).
+
+```
+u = P_BASE_DUTY + Kp*err + integ          integ += Ki*err*dt
+```
+
+- **dt** is measured between consecutive good samples (~33 ms) and capped at
+  0.1 s, so the first sample after a run of bad readings can't add a big step
+  to the integral. Bad readings (range status != 0) skip the whole update and
+  hold the last duty.
+- **Anti-windup** (conditional integration): while the output sits on a clamp
+  and the error would push it further into that clamp, the integral is frozen.
+  The integral is also limited to +-(`P_MAX_DUTY` - `P_MIN_DUTY`).
+- **Integral stored as Ki * sum(err * dt)**, in ticks, so changing Ki later only
+  changes how fast it grows from then on, not the output right away.
+- **Telemetry** gets a new last column `i`: the integral term in ticks (0 in the
+  other tests), so the integrator can be watched next to `u` and `pwm`. The P
+  part is `u - P_BASE_DUTY - i`.
+
+`app_main()` now runs `test_distance_pi_control()`.
+
+--------------------------------------------------------------------------------
 ## Telemetry logging
 
-The P-control loop prints one machine-readable line per sample on UART0
+The control loops print one machine-readable line per sample on UART0
 (`main/telemetry.c`):
 
 ```
-H,t_ms,setpoint,dist_mm,vel,u,pwm,rpm      <- once at start
-D,12345,150,142,-35.2,75.76,76,-1          <- every sample (~30 Hz)
+H,t_ms,setpoint,dist_mm,vel,u,pwm,rpm,i          <- once at start
+D,12345,150,142,-35.2,1551.20,1551,-1,3.40       <- every sample (~30 Hz)
 ```
 
 `tools/serial_logger.py` writes each run to `runs/run_YYYYmmdd_HHMMSS.csv`
