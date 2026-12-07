@@ -134,6 +134,28 @@ nice oscilations around the middle with Kp = 0.03
 
 
 --------------------------------------------------------------------------------
+## Open loop: the ball oscillates even at constant fan power
+
+Run with `test_fan_encoder()` (no controller, fan duty set by hand with the
+knob, 1 tick per detent), logged with `tools/serial_logger.py`
+(`runs/run_20261207_181100.csv`):
+
+![Open-loop run: distance oscillates at constant fan duty](docs/open_loop_constant_duty.png)
+
+- 0-60 s: duty raised from 75 % until the ball lifts off (~80 %), then backed off.
+- From ~250 s the duty is only nudged by a tick or two (1546-1554 ticks,
+  75.5-75.9 %), and from 476 s to the end (~107 s) it is **fixed at 1546 ticks
+  (75.5 %)**.
+- Even so, the distance keeps swinging between **85 and 216 mm** with a period
+  of roughly 45-50 s, and the swings grow over time (the 5 s / 20 s averages
+  show it best).
+
+So the plant is not a quiet "power -> height" map: at a fixed duty the ball
+drifts and oscillates on its own, so the controller has to damp that, not just
+pick the right power.
+(The setpoint line at 0 is just a placeholder: open loop has no target.)
+
+--------------------------------------------------------------------------------
 ## Telemetry logging
 
 The P-control loop prints one machine-readable line per sample on UART0

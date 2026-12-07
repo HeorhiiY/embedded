@@ -168,10 +168,11 @@ void test_encoder(void) {
 
 // Fan duty follows the encoder: each detent changes duty by this many ticks.
 // Bump it up/down to make the knob coarser or finer (1 = finest, 20 ~ 1%).
-#define FAN_DUTY_PER_DETENT       20
+#define FAN_DUTY_PER_DETENT       1
+#define FAN_START_DUTY            ((int)(FAN_DUTY_MAX * 75 / 100))  // 1536 ticks = 75%, knob at 0
 #define ENCODER_COUNTS_PER_DETENT 4   // this encoder gives 4 counts per detent
 
-// Control fan duty with the encoder knob (open loop). Starts at 0; clamped to
+// Control fan duty with the encoder knob (open loop). Starts at FAN_START_DUTY; clamped to
 // 0..FAN_DUTY_MAX. Runs at the ToF sensor's rate (~30 Hz) and publishes one
 // telemetry sample per good reading, so the ball height for a given duty can be
 // logged -- e.g. to find the hover duty for P_BASE_DUTY. No setpoint: sent as 0.
@@ -205,7 +206,7 @@ void test_fan_encoder(void) {
         ESP_ERROR_CHECK(encoder_get_count(enc, &count));
 
         int detents = count / ENCODER_COUNTS_PER_DETENT;
-        int request = detents * FAN_DUTY_PER_DETENT;   // knob request, before clamping
+        int request = FAN_START_DUTY + detents * FAN_DUTY_PER_DETENT;  // before clamping
         int duty    = request;
         if (duty < 0)                 duty = 0;
         if (duty > (int)FAN_DUTY_MAX) duty = FAN_DUTY_MAX;
