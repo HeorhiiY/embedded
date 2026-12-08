@@ -304,6 +304,19 @@ static void tof_wait_sample(uint16_t *mm, uint8_t *status, int64_t *t_us) {
     *t_us = esp_timer_get_time();
 }
 
+// Fan wind-up before any closed loop starts: hold the nominal (bias) duty for
+// this long so the fan reaches speed and the ball lifts off the floor, instead
+// of the controller seeing a dead plant and winding its I term / relay against it.
+#define WINDUP_MS 10000
+
+// Set the fan to the bias duty (P_BASE_DUTY) and wait WINDUP_MS.
+static void fan_windup(fan_handle_t fan, const char *tag) {
+    ESP_ERROR_CHECK(fan_set_duty(fan, P_BASE_DUTY));
+    ESP_LOGI(tag, "wind-up: fan %d for %d ms", P_BASE_DUTY, WINDUP_MS);
+    vTaskDelay(pdMS_TO_TICKS(WINDUP_MS));
+    ESP_LOGI(tag, "wind-up done, control on");
+}
+
 // PID config for this rig: setpoint 150 mm, bias/clamps above, sensor direction.
 // dt_max caps the I step after a run of bad readings (~3 samples at 30 Hz).
 static pid_config_t ball_pid_config(pid_gains_t gains) {
@@ -325,7 +338,7 @@ static void ball_loop(pid_ctrl_t *pid, fan_handle_t fan, const char *tag,
                       void (*on_sample)(pid_ctrl_t *pid, void *arg), void *arg) {
     uint32_t duty      = P_BASE_DUTY;  // held across bad readings
     int64_t  prev_t_us = -1;           // previous good sample, for dt
-    ESP_ERROR_CHECK(fan_set_duty(fan, duty));
+    fan_windup(fan, tag);              // leaves the fan at duty = P_BASE_DUTY
 
     telemetry_init();
 
@@ -521,7 +534,8 @@ void test_distance_pid_control(pid_rule_t rule) {
 // Relay control of ball height. Same rig and setpoint as the P/PI/PID tests,
 // one iteration per sensor sample (~30 Hz). Ball below the setpoint by more
 // than eps -> U0 + d; above it by more than eps -> U0 - d; inside the band the
-// relay keeps its last state. Bad readings hold the last duty.
+// relay keeps its last state. Bad readings hold the last duty. Starts with a
+// WINDUP_MS hold at the bias duty (fan_windup).
 //
 // Telemetry: u = pwm = relay output, p = +/-d (the relay state), i = d = 0.
 void test_relay_autotune(void) {
@@ -530,11 +544,11 @@ void test_relay_autotune(void) {
 
     tof_start_ranging();
 
-    int      relay     = +1;               // start pushing up, ball is on the floor
-    uint32_t duty      = RELAY_U0 + RELAY_D;
+    int      relay     = +1;               // start pushing up until the first good sample
+    uint32_t duty      = P_BASE_DUTY;      // what fan_windup() leaves on
     uint16_t prev_mm   = 0;
     int64_t  prev_t_us = -1;
-    ESP_ERROR_CHECK(fan_set_duty(fan, duty));
+    fan_windup(fan, "relay");
 
     ESP_LOGI("relay", "u0 %d, d %d ticks, eps %d mm, setpoint %d mm",
              RELAY_U0, RELAY_D, RELAY_EPS_MM, P_TARGET_MM);
