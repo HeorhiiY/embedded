@@ -7,8 +7,8 @@ Protocol (see main/telemetry.h):
     anything else       -> printed to the terminal as-is (ESP_LOGx output etc.)
 
 While logging, a live matplotlib window shows distance, its trailing averages
-over the last --avg seconds (5 s and 20 s by default) and setpoint vs time, with fan power in a second
-panel underneath (last --window seconds). When a run ends (new header, Ctrl+C or the window is
+over the last --avg seconds (5 s and 20 s by default) and setpoint vs time, the controller's P, I and
+D terms (Kp*err, integral, D) and their sum in a second panel and fan power in a third (last --window seconds). When a run ends (new header, Ctrl+C or the window is
 closed) the whole run is saved as a PNG next to its CSV. --no-plot disables both.
 
 The port is opened with DTR/RTS deasserted so the ESP32 is NOT reset on connect.
@@ -21,6 +21,7 @@ Usage:
     python tools/serial_logger.py --port /dev/ttyACM0 --no-plot
 """
 import argparse
+import math
 import csv
 import os
 import sys
@@ -85,9 +86,14 @@ class TrailingMean:
         self.values.append(self.sum / (len(self.t) - self.lo))
 
 
+# Controller terms plotted in the middle panel: CSV column -> legend label.
+TERMS = {"p": "P = Kp*err", "i": "I = sum(Ki*err*dt)", "d": "D = -Kd*d(dist)/dt"}
+
+
 class LivePlot:
-    """Two panels sharing the time axis for the current run:
-    top: distance, its trailing averages and setpoint; bottom: fan power."""
+    """Three panels sharing the time axis for the current run:
+    top: distance, its trailing averages and setpoint; middle: the P, I and D
+    terms of the controller output and their sum; bottom: fan power."""
 
     def __init__(self, window_s, avg_spans):
         import matplotlib.pyplot as plt  # only needed when plotting
@@ -96,8 +102,8 @@ class LivePlot:
         self.window_s = window_s
         self.avg_spans = [a for a in avg_spans if a > 0]
         plt.ion()
-        self.fig, (self.ax, self.ax_pwm) = plt.subplots(
-            2, 1, sharex=True, figsize=(10, 7), gridspec_kw={"height_ratios": [2, 1]})
+        self.fig, (self.ax, self.ax_terms, self.ax_pwm) = plt.subplots(
+            3, 1, sharex=True, figsize=(10, 9), gridspec_kw={"height_ratios": [2, 1, 1]})
         (self.dist_line,) = self.ax.plot([], [], lw=1.2, label="distance")
         (self.sp_line,) = self.ax.plot([], [], "--", lw=1.0, label="setpoint")
         self.avg_lines = [self.ax.plot([], [], lw=2.0, label=f"avg last {a:g} s")[0]
@@ -105,6 +111,14 @@ class LivePlot:
         self.ax.set_ylabel("distance [mm]")
         self.ax.grid(True, alpha=0.3)
         self.ax.legend(loc="upper right")
+        self.term_lines = {k: self.ax_terms.plot([], [], lw=1.2, label=label)[0]
+                           for k, label in TERMS.items()}
+        self.term_lines["sum"] = self.ax_terms.plot(  # what the controller adds to the bias
+            [], [], lw=1.6, color="k", label="P+I+D = u - bias")[0]
+        self.ax_terms.axhline(0.0, color="0.5", lw=0.8)
+        self.ax_terms.set_ylabel("terms [% duty]")
+        self.ax_terms.grid(True, alpha=0.3)
+        self.ax_terms.legend(loc="upper right")
         (self.pwm_line,) = self.ax_pwm.plot([], [], lw=1.2, color="tab:purple", label="fan power")
         self.ax_pwm.set_xlabel("time [s]")
         self.ax_pwm.set_ylabel("fan power [%]")
@@ -117,6 +131,7 @@ class LivePlot:
 
     def reset(self, title):
         self.t, self.dist, self.sp, self.pwm = [], [], [], []
+        self.terms = {k: [] for k in [*TERMS, "sum"]}
         self.t0 = None
         self.avgs = [TrailingMean(a, self.t, self.dist) for a in self.avg_spans]
         self.ax.set_title(title)
@@ -131,12 +146,21 @@ class LivePlot:
             pwm = 100.0 * float(row["pwm"]) / FAN_DUTY_MAX  # ticks -> % for display
         except (KeyError, ValueError):
             return
+        terms = {}
+        for k in TERMS:  # raw ticks -> % like the fan power; NaN (not drawn) if missing
+            try:
+                terms[k] = 100.0 * float(row[k]) / FAN_DUTY_MAX
+            except (KeyError, ValueError):
+                terms[k] = math.nan
+        terms["sum"] = sum(terms.values())  # NaN if any term is missing
         if self.t0 is None:
             self.t0 = t_ms
         self.t.append((t_ms - self.t0) / 1000.0)
         self.dist.append(dist)
         self.sp.append(sp)
         self.pwm.append(pwm)
+        for k, v in terms.items():
+            self.terms[k].append(v)
         for avg in self.avgs:
             avg.update()
         self.dirty = True
@@ -158,13 +182,22 @@ class LivePlot:
         for line, avg in zip(self.avg_lines, self.avgs):
             line.set_data(t, avg.values[lo:])
         self.pwm_line.set_data(t, pwm)
+        term_vals = []
+        for k, line in self.term_lines.items():
+            vals = self.terms[k][lo:]
+            line.set_data(t, vals)
+            term_vals += [v for v in vals if not math.isnan(v)]
         if t:
             right = max(t[-1], self.window_s if not full else t[-1])
             left = t[0] if full or self.window_s <= 0 else right - self.window_s
             self.ax.set_xlim(left, right if right > left else left + 1)
             lo_y, hi_y = min(min(dist), min(sp)), max(max(dist), max(sp))
             pad = max(5.0, 0.1 * (hi_y - lo_y))
-            self.ax.set_ylim(lo_y - pad, hi_y + pad)  # x is shared with the power panel
+            self.ax.set_ylim(lo_y - pad, hi_y + pad)  # x is shared with the other panels
+            if term_vals:
+                lo_y, hi_y = min(min(term_vals), 0.0), max(max(term_vals), 0.0)  # keep 0 in view
+                pad = max(0.5, 0.1 * (hi_y - lo_y))
+                self.ax_terms.set_ylim(lo_y - pad, hi_y + pad)
             self.ax_pwm.set_ylim(max(0.0, min(pwm) - 3), min(100.0, max(pwm) + 3) + 1e-3)
 
     def tick(self):
