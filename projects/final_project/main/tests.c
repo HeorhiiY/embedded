@@ -258,9 +258,15 @@ void test_fan_encoder(void) {
 // BASE is the open-loop guess at hover duty, and the output is clamped to the
 // band where the fan actually spins. Tune BASE first with test_fan(), at Kp = 0.
 // All in raw ticks of FAN_DUTY_MAX (2048).
-#define P_BASE_DUTY 1556  // was 76%
-#define P_MIN_DUTY  1249  // was 61%
-#define P_MAX_DUTY  1864  // was 91%
+// No honeycomb:
+// #define P_BASE_DUTY 1556  // was 76%
+// #define P_MIN_DUTY  1249  // was 61%
+// #define P_MAX_DUTY  1864  // was 91%
+
+// With honeycomb: base +-15% of FAN_DUTY_MAX (+-307 ticks).
+#define P_BASE_DUTY 1634  // ~80%
+#define P_MIN_DUTY  1327  // ~65%
+#define P_MAX_DUTY  1941  // ~95%
 
 // Knob -> Kp, in ticks of fan duty per mm of error. One detent = one step,
 // so at 0.1 a 50 mm error asks for 5 more ticks per detent turned in.
