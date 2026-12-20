@@ -1,0 +1,28 @@
+# CMake build output (presets put everything under build/<preset>)
+build/
+out/
+CMakeUserPresets.json
+
+# Firmware artifacts produced outside build/
+*.elf
+*.bin
+*.hex
+*.map
+*.list
+*.o
+*.d
+*.su
+
+# clangd / language-server caches
+.cache/
+compile_commands.json
+
+# STM32CubeIDE / Eclipse project files (CubeMX may generate these)
+.settings/
+.metadata/
+/Debug/
+/Release/
+
+# CubeMX backup files
+*.ioc.bak
+.mxproject.bak
