@@ -92,6 +92,11 @@ void uart_cmd_process(void) {
   if (strcmp(line, "PING") == 0) {
     static const char reply[] = "PONG\r\n";
     HAL_UART_Transmit(&huart1, (const uint8_t*)reply, 6, 100);
+  } else if (strcmp(line, "TOGGLE") == 0) {
+    // Sent by the ESP32 on each button press. The reply tells it the command arrived.
+    HAL_GPIO_TogglePin(LED_GPIO_Port, LED_Pin);
+    static const char reply[] = "OK\r\n";
+    HAL_UART_Transmit(&huart1, (const uint8_t*)reply, sizeof(reply) - 1, 100);
   }
   // Give the buffer back to the interrupt.
   line_len = 0;
