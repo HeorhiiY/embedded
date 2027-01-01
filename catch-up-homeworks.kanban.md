@@ -5,9 +5,6 @@
 ### Module 3 project
 
 
-### HW 3.1 UART
-
-
 ### HW 4.6 DMA
 
 
@@ -33,4 +30,6 @@
 ## In Progress
 
 ## Done
+
+### HW 4.1 UART
 
